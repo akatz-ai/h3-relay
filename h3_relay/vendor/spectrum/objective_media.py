@@ -15,6 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
+from ...media_tools import find_media_tool
 import torch
 import torch.nn.functional as F
 
@@ -925,7 +926,7 @@ def inspect_optional_backends() -> dict[str, Any]:
         lpips_installed = importlib.util.find_spec("lpips") is not None
     except (ImportError, ValueError):
         lpips_installed = False
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_media_tool("ffmpeg")
     libvmaf_available = False
     if ffmpeg is not None:
         try:

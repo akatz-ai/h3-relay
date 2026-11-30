@@ -278,15 +278,17 @@ explicitly instead of silently generating with dense attention.
 ## Installation
 
 In ComfyUI Manager, search for **H3 Relay**, install the node pack, and restart
-ComfyUI. For a manual installation:
+ComfyUI. On Windows x64, Manager installs FFmpeg and FFprobe with the node pack.
+
+For a manual installation:
 
 ```bash
 cd /path/to/ComfyUI/custom_nodes
 git clone https://github.com/akatz-ai/h3-relay.git
 ```
 
-Install the separately licensed model files described in `MODELS.md`, ensure
-FFmpeg is available on `PATH`, then restart ComfyUI again.
+For manual installs, install the pack’s `requirements.txt` with ComfyUI’s Python.
+Install the separately licensed model files described in `MODELS.md` and restart ComfyUI.
 
 ## Requirements
 
@@ -299,7 +301,7 @@ FFmpeg is available on `PATH`, then restart ComfyUI again.
   **H3 Ultimate 2× Enhance**; neither is required by other Relay nodes
 - LTX 2.5 model, VAE, distilled LoRA, pixel-spatial upscaler and text encoder
 - A ComfyUI-compatible frame-interpolation checkpoint for interpolation
-- FFmpeg
+- FFmpeg and FFprobe (bundled dependency on Windows x64, on PATH elsewhere)
 
 Person Remover has a separate model list and needs newer native H3/SAM3 nodes;
 see [its requirements](docs/person-remover-v1.md#requirements-and-limits).
@@ -490,7 +492,7 @@ Update H3 Relay to current `main`, restart ComfyUI, then refresh the browser.
 The separate `labs-video-prep` package is no longer required; if installed, remove
 that duplicate package so ComfyUI does not select its older implementation.
 
-The preparation node requires `ffmpeg` and `ffprobe` on PATH and ComfyUI's VIDEO
+The preparation node uses FFmpeg, FFprobe and ComfyUI's VIDEO
 API. It runs on CPU, normalizes to 24 fps, preserves aspect ratio with a small
 center crop to a 32-pixel grid, and uses pixel budgets of 500,000 (`480`) or
 1,000,000 (`768`). Duration `0` keeps the full clip; positive values select the
