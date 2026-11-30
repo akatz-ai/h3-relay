@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import math
 import os
-import shutil
 import uuid
 from fractions import Fraction
 from typing import Any
@@ -17,6 +16,7 @@ from comfy_api.latest import InputImpl, io
 from comfy_execution.graph_utils import GraphBuilder
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 
+from .media_tools import find_media_tool
 from . import cache as relay_cache
 from .fast_h3_vsa import apply_fast_h3_vsa
 from .vendor.context_loop import chain_nodes as context
@@ -714,7 +714,7 @@ def _transcode_video(source: str, destination: str, output_crf: int) -> None:
     output_crf = int(output_crf)
     if output_crf < 0 or output_crf > 51:
         raise ValueError("H3 Relay output_crf must be between 0 and 51.")
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_media_tool("ffmpeg")
     if ffmpeg is None:
         raise RuntimeError("H3 Relay cached video encoding requires ffmpeg.")
     os.makedirs(os.path.dirname(destination), exist_ok=True)
@@ -781,7 +781,7 @@ def _raw_preview_with_audio(sequence: dict[str, Any], output_crf: int = 18):
     preview = paths["segment"]
     os.makedirs(os.path.dirname(preview), exist_ok=True)
     if not _has_audio_stream(preview):
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = find_media_tool("ffmpeg")
         if ffmpeg is None:
             raise RuntimeError("H3 Relay raw audio preview requires ffmpeg.")
         temporary = "%s.%s.tmp.mp4" % (preview, uuid.uuid4().hex)
@@ -3191,7 +3191,7 @@ def _mux_interpolation_audio(
     silent_path: str, final_path: str, audio: dict[str, Any],
     delivered_frames: int, fps: int,
 ) -> None:
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_media_tool("ffmpeg")
     if ffmpeg is None:
         raise RuntimeError("Chunked interpolation audio muxing requires ffmpeg.")
     wav = "%s.%s.audio.wav" % (final_path, uuid.uuid4().hex)

@@ -10,6 +10,7 @@ import subprocess
 import numpy as np
 import torch
 
+from .media_tools import require_media_tool
 from .planning import HISTORY
 
 
@@ -66,7 +67,7 @@ class H3RelaySaveHistory:
         if not path.is_relative_to(root):
             raise ValueError("History output must remain inside ComfyUI output")
         path.parent.mkdir(parents=True, exist_ok=True)
-        command = ["ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "rawvideo", "-pix_fmt", "rgb48le",
+        command = [require_media_tool("ffmpeg"), "-v", "error", "-nostdin", "-n", "-f", "rawvideo", "-pix_fmt", "rgb48le",
             "-s", f"{frames.shape[2]}x{frames.shape[1]}", "-r", "24", "-i", "pipe:0",
             "-an", "-c:v", "ffv1", "-level", "3", "-pix_fmt", "gbrp16le", str(path)]
         process = subprocess.Popen(command, stdin=subprocess.PIPE)

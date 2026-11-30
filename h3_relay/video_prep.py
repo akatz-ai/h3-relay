@@ -10,6 +10,7 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
+from .media_tools import require_media_tool
 import torch
 from comfy_api.latest._input_impl.video_types import VideoFromFile, VideoFromComponents
 from comfy_api.latest._util import VideoComponents
@@ -111,7 +112,7 @@ class LabsH3PrepareVideo:
                 source = str(Path(directory) / "source.mkv")
                 video.save_to(source)
             output = str(Path(directory) / "prepared.mkv")
-            probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+            probe = subprocess.run([require_media_tool("ffprobe"), "-v", "error", "-select_streams", "v:0",
                 "-show_streams",
                 "-of", "json", source], check=True, capture_output=True, timeout=30)
             streams = json.loads(probe.stdout).get("streams", [])
@@ -131,7 +132,7 @@ class LabsH3PrepareVideo:
             audio_filter = "asetpts=PTS-STARTPTS"
             if requested is not None:
                 audio_filter += f",atrim=end={requested/FPS:.12f}"
-            command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+            command = [require_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                 "-i", source, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filters,
                 "-af", audio_filter, "-frames:v", str(frame_limit),
                 "-c:v", "ffv1", "-threads", "0", "-c:a", "pcm_s16le", output]

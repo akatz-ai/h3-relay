@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.2
+
+Windows x64 Manager installs include FFmpeg and FFprobe for Relay video preparation and export.
+
 ## 2.0.0 — breaking workflow and app recipe changes
 
 - Move the recommended Character Swap V1.5 and Person Remover workflows to

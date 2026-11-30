@@ -1,11 +1,11 @@
 [project]
 name = "h3-relay"
-version = "2.0.1"
+version = "2.0.2"
 description = "Steerable, resumable long-form MiniMax H3 video for ComfyUI"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
-dependencies = []
+dependencies = ["ffmpeg-binaries-compat==1.1.0; sys_platform == 'win32' and platform_machine == 'AMD64'"]
 classifiers = [
     "Operating System :: POSIX :: Linux",
     "Environment :: GPU :: NVIDIA CUDA",

@@ -13,6 +13,7 @@ typed MiniMax chain state rather than arbitrary carry sockets.
 
 from __future__ import annotations
 
+from ...media_tools import find_media_tool
 import asyncio
 import hashlib
 import json
@@ -4964,7 +4965,7 @@ def _review_video(plan: dict[str, Any], segment: dict[str, Any],
     review_path = os.path.join(review_dir, name)
 
     if not os.path.isfile(review_path):
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = find_media_tool("ffmpeg")
         transaction = uuid.uuid4().hex
         wav_tmp = os.path.join(review_dir, ".review.%s.wav" % transaction)
         video_tmp = os.path.join(review_dir, ".review.%s.mp4" % transaction)
@@ -6681,7 +6682,7 @@ class MiniMaxH3ChainAssemble:
             delivered_frames.append(int(item["delivered_frames"]))
         blend_records = _blend_video_records(manifest, segments, prelude)
         blend_enabled = bool(blend_records)
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = find_media_tool("ffmpeg")
         if not ffmpeg and av is None:
             raise RuntimeError(
                 "H3 Chain Assemble found neither an ffmpeg executable nor "
@@ -7605,7 +7606,7 @@ def _steer_enhanced_paths(run_name: str, index: int,
 def _write_steer_enhanced_segment(images: Any, audio: Any, path: str,
                                    fps: int, crf: int,
                                    metadata: dict[str, Any]) -> None:
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = find_media_tool("ffmpeg")
     if audio is None:
         _write_segment_video(images, path, fps, crf, metadata=metadata)
         return
@@ -8324,7 +8325,7 @@ class MiniMaxH3SteerAssemble:
             total_frames += int(record["enhanced_frames"])
             h3_segments.append(record["h3_segment"])
 
-        ffmpeg = shutil.which("ffmpeg")
+        ffmpeg = find_media_tool("ffmpeg")
         if ffmpeg is None:
             raise RuntimeError("Steerable H3 Assemble requires ffmpeg.")
         output_fps = int(sequence.get("enhanced_fps") or STEER_ENHANCED_FPS)
