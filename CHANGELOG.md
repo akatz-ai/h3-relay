@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.4
+
+- Use the published `h3_character_swap_v1.5.safetensors` filename in the Character Swap
+  canvas, API workflow and graph recipe. Save it directly in `ComfyUI/models/loras/`.
+
 ## 2.0.3
 
 - Check workflow file paths against their ComfyUI storage roots before reading,
