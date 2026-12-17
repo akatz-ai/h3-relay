@@ -9,6 +9,8 @@ import re
 import threading
 import uuid
 
+from .local_paths import child_path
+
 _LOCK = threading.RLock()
 _RUNS = {}
 _REGISTERED = False
@@ -18,7 +20,7 @@ EVENT = "h3_relay.removal.preview"
 
 def _root():
     from .removal_cache import root as cache_root
-    root = cache_root() / "previews"
+    root = child_path(cache_root(), "previews")
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -28,13 +30,19 @@ def _key(workflow_id, node_id):
 
 
 def _write_json(path, data):
-    temporary = path.with_suffix(".part")
+    temporary = child_path(path.parent, path.stem + ".part")
     temporary.write_text(json.dumps(data), encoding="utf-8")
     temporary.replace(path)
 
 
+def _run_path(run_id, *parts):
+    if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise ValueError("Invalid removal preview ID")
+    return child_path(_root(), run_id, *parts)
+
+
 def _publish(run):
-    _write_json(_root() / run["run_id"] / "manifest.json", run)
+    _write_json(_run_path(run["run_id"], "manifest.json"), run)
     from server import PromptServer
     # Broadcast intentionally: another browser may be watching the same workflow.
     try:
@@ -59,11 +67,11 @@ def begin_run(node_id, extra_pnginfo, starts, window_frames, source_frames, seed
     if config_key is not None:
         run.update(config_key=config_key, controls_reset=controls_reset)
     with _LOCK:
-        (_root() / run_id).mkdir()
+        _run_path(run_id).mkdir()
         _RUNS[run_id] = run
         while len(_RUNS) > 64:
             del _RUNS[next(iter(_RUNS))]
-        _write_json(_root() / (_key(run["workflow_id"], run["node_id"]) + ".json"),
+        _write_json(child_path(_root(), _key(run["workflow_id"], run["node_id"]) + ".json"),
                     {"run_id": run_id})
         _publish(run)
     return run_id
@@ -78,8 +86,8 @@ def encode_preview(frames, directory, index):
 
     directory = Path(directory)
     name = f"window-{index + 1:03d}"
-    video, poster = directory / (name + ".mp4"), directory / (name + ".jpg")
-    temporary = directory / (name + ".part.mp4")
+    video, poster = child_path(directory, name + ".mp4"), child_path(directory, name + ".jpg")
+    temporary = child_path(directory, name + ".part.mp4")
     height, width = frames.shape[1:3]
     scale = min(1., 512 / width, 512 / height)
     size = (max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2))
@@ -103,7 +111,7 @@ def encode_preview(frames, directory, index):
 
 
 def publish_window(run_id, index, frames, start, discarded_overlap, record=None, reused=False):
-    if not re.fullmatch(r"[0-9a-f]{32}", run_id) or not (_root() / run_id / "manifest.json").is_file():
+    if not _run_path(run_id, "manifest.json").is_file():
         raise ValueError("Unknown removal preview run")
     segment = {"index": index, "start": start, "frames": len(frames),
                "discarded_overlap": discarded_overlap, "fps": 24}
@@ -111,7 +119,7 @@ def publish_window(run_id, index, frames, start, discarded_overlap, record=None,
         segment.update(record_id=record["record_id"], seed=record["seed"],
                        frames_sha256=record["frames_sha256"], reused=reused)
     try:
-        video, poster = encode_preview(frames, _root() / run_id, index)
+        video, poster = encode_preview(frames, _run_path(run_id), index)
         subfolder = "__h3_removal_cache/previews/" + run_id
         segment.update(video={"filename": video, "subfolder": subfolder, "type": "output"},
                        poster={"filename": poster, "subfolder": subfolder, "type": "output"})
@@ -122,7 +130,9 @@ def publish_window(run_id, index, frames, start, discarded_overlap, record=None,
     with _LOCK:
         run = _RUNS.get(run_id)
         if run is None:
-            run = json.loads((_root() / run_id / "manifest.json").read_text())
+            run = json.loads((_run_path(run_id, "manifest.json")).read_text())
+        if run["run_id"] != run_id:
+            raise ValueError("Preview manifest does not match the selected run")
         if run.get("window_plan") is not None:
             segment["window_metadata"] = run["window_plan"][index]
             segment["window_frames"] = run["window_plan"][index]["window_frames"]
@@ -136,13 +146,13 @@ def publish_window(run_id, index, frames, start, discarded_overlap, record=None,
 def latest_run(workflow_id, node_id, run_id=None):
     with _LOCK:
         if run_id is None:
-            pointer = _root() / (_key(workflow_id, node_id) + ".json")
+            pointer = child_path(_root(), _key(workflow_id, node_id) + ".json")
             if not pointer.exists():
                 return None
             run_id = json.loads(pointer.read_text())["run_id"]
         if not re.fullmatch(r"[0-9a-f]{32}", run_id):
             return None
-        manifest = _root() / run_id / "manifest.json"
+        manifest = _run_path(run_id, "manifest.json")
         if not manifest.exists():
             return None
         run = json.loads(manifest.read_text())

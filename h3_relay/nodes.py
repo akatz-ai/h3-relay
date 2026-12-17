@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import uuid
 from fractions import Fraction
 from typing import Any
@@ -17,6 +18,7 @@ from comfy_execution.graph_utils import GraphBuilder
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 
 from .media_tools import find_media_tool
+from .local_paths import child_path
 from . import cache as relay_cache
 from .fast_h3_vsa import apply_fast_h3_vsa
 from .vendor.context_loop import chain_nodes as context
@@ -451,24 +453,28 @@ def _rebuild_state(raw_sequence: dict[str, Any]):
 
 def _relay_root(run_name: str, stage: str) -> str:
     normalized = context._safe_name(run_name, "h3_relay")
+    if stage not in {"raw", "ltx", "ultimate", "interpolated"}:
+        raise ValueError("Unknown H3 Relay stage")
     cached = relay_cache.cache_path("h3_relay", normalized, stage)
-    legacy = os.path.join(
-        folder_paths.get_output_directory(), "h3_relay", normalized, stage
-    )
-    path = cached if os.path.isdir(cached) or not os.path.isdir(legacy) else legacy
-    os.makedirs(path, exist_ok=True)
-    return path
+    if os.path.isdir(cached):
+        return cached
+    legacy = child_path(folder_paths.get_output_directory(), "h3_relay", normalized, stage)
+    if legacy.is_dir():
+        return str(legacy)
+    os.makedirs(cached, exist_ok=True)
+    return cached
 
 
 def _stage_paths(run_name: str, stage: str, index: int, revision: str) -> dict[str, str]:
+    if not re.fullmatch(r"restore|lookup|[0-9a-f]{32}(?:\.crf[0-9]{2})?", revision):
+        raise ValueError("Invalid H3 Relay stage revision")
     root = _relay_root(run_name, stage)
+    video = "clip_%04d.%s.mp4" % (index, revision)
     return {
-        "full": os.path.join(root, "full", "clip_%04d.%s.mp4" % (index, revision)),
-        "segment": os.path.join(
-            root, "segments", "clip_%04d.%s.mp4" % (index, revision)
-        ),
-        "metadata": os.path.join(root, "checkpoints", "clip_%04d.json" % index),
-        "sequence": os.path.join(root, "sequence.json"),
+        "full": str(child_path(root, "full", video)),
+        "segment": str(child_path(root, "segments", video)),
+        "metadata": str(child_path(root, "checkpoints", "clip_%04d.json" % index)),
+        "sequence": str(child_path(root, "sequence.json")),
     }
 
 

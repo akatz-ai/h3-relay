@@ -66,6 +66,63 @@ class PathSecurityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mask.SavedPersonMask.IS_CHANGED('pipe.npz')
 
+    def test_history_and_prior_mask_validate_before_hashing(self):
+        history = load("history_files")
+        link = self.roots["input"] / "link.npz"
+        link.symlink_to(self.outside)
+        for changed in (history.H3RelayLoadHistory.IS_CHANGED, mask.RefinePersonMask.IS_CHANGED):
+            self.assertEqual(changed("valid.npz"), hashlib.sha256(self.valid.read_bytes()).hexdigest())
+            for name in (str(self.outside), "../outside/sentinel.npz", "link.npz", "."):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    changed(name)
+
+    def test_annotated_media_respects_selected_root(self):
+        paths = load("local_paths")
+        for name in ("input", "output", "temp"):
+            root = self.roots[name]
+            (root / "shot.mp4").touch()
+            (root / "alias.mp4").symlink_to(self.outside)
+            self.assertEqual(paths.annotated_media(f"shot.mp4 [{name}]"), root / "shot.mp4")
+            with self.assertRaises(ValueError):
+                paths.annotated_media(f"alias.mp4 [{name}]")
+            with self.assertRaises(ValueError):
+                paths.annotated_media(f"../outside/sentinel.npz [{name}]")
+
+    def test_output_links_rejected_before_directory_creation(self):
+        history = load("history_files")
+        (self.roots["output"] / "redirect").symlink_to(self.roots["outside"], target_is_directory=True)
+        with patch.object(folder_paths, "get_save_image_path") as allocate:
+            with self.assertRaises(ValueError):
+                history.H3RelaySaveHistory().save(torch.zeros(1, 32, 32, 3), "redirect/nested/history")
+            allocate.assert_not_called()
+        with self.assertRaises(ValueError):
+            mask.SaveMaskNPZ().save(torch.ones(1, 2, 2), "redirect/nested/mask", 1)
+        self.assertFalse((self.roots["outside"] / "nested").exists())
+
+    def test_removal_cache_rejects_redirected_parents_and_leaves(self):
+        removal = load("removal_cache")
+        root = removal.root()
+        (root / "windows").symlink_to(self.roots["outside"], target_is_directory=True)
+        with self.assertRaises(ValueError):
+            removal._directory("a" * 64)
+        (root / "windows").unlink()
+        directory = removal._directory("a" * 64)
+        (directory / ("b" * 32 + ".json")).symlink_to(self.outside)
+        with self.assertRaises(ValueError):
+            removal.metadata("a" * 64, "b" * 32)
+
+    def test_stage_paths_reject_invalid_revisions_and_preserve_nested_files(self):
+        from h3_relay.nodes import _stage_paths
+        with self.assertRaises(ValueError):
+            _stage_paths("sample", "raw", 1, "../bad")
+        revision = "a" * 32 + ".crf23"
+        result = _stage_paths("sample", "raw", 1, revision)
+        expected = self.roots["cache"] / "h3_relay" / "sample" / "raw" / "segments"
+        self.assertEqual(Path(result["segment"]), expected / f"clip_0001.{revision}.mp4")
+        expected.symlink_to(self.roots["outside"], target_is_directory=True)
+        with self.assertRaises(ValueError):
+            _stage_paths("sample", "raw", 1, revision)
+
     def test_cache_roots_reject_traversal_and_symlink_escape(self):
         for name, prefix in (("cache", "cache://"), ("temp", "temp://"), ("output", "")):
             root = self.roots[name]

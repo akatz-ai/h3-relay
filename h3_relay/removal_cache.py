@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import uuid
 
+from .local_paths import child_path
+
 CACHE_VERSION = 1
 MAX_SEED = 0xffffffffffffffff
 SEED_SCHEME = "h3-window-seed-increment-v2"
@@ -22,7 +24,7 @@ def window_seed(master_seed, index):
 
 def root():
     import folder_paths
-    directory = Path(folder_paths.get_output_directory()) / "__h3_removal_cache"
+    directory = child_path(folder_paths.get_output_directory(), "__h3_removal_cache")
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -90,7 +92,7 @@ def configuration_key(source, anchor, settings, execution_prompt, node_id):
 def _directory(scope):
     if not re.fullmatch(r"[0-9a-f]{64}", scope):
         raise ValueError("Invalid window cache scope")
-    directory = root() / "windows" / scope
+    directory = child_path(root(), "windows", scope)
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -98,7 +100,7 @@ def _directory(scope):
 def _record_path(scope, record_id, suffix):
     if not re.fullmatch(r"[0-9a-f]{32}", record_id):
         raise ValueError("Invalid window checkpoint ID")
-    return _directory(scope) / (record_id + suffix)
+    return child_path(_directory(scope), record_id + suffix)
 
 
 def file_hash(path):
@@ -123,7 +125,7 @@ def save(scope, config_key, index, start, window_frames, source_count, seed, pre
     import torch
     record_id = uuid.uuid4().hex
     path = _record_path(scope, record_id, ".pt")
-    temporary = path.with_suffix(".part")
+    temporary = _record_path(scope, record_id, ".part")
     frames = frames.detach().cpu().contiguous().clone()
     waveform = audio["waveform"].detach().cpu().contiguous().clone()
     torch.save({"frames": frames, "waveform": waveform, "sample_rate": int(audio["sample_rate"])}, temporary)
@@ -135,7 +137,7 @@ def save(scope, config_key, index, start, window_frames, source_count, seed, pre
     if window_metadata is not None:
         data["window_metadata"] = window_metadata
     path = _record_path(scope, record_id, ".json")
-    temporary = path.with_suffix(".part")
+    temporary = _record_path(scope, record_id, ".part")
     temporary.write_text(json.dumps(data), encoding="utf-8")
     temporary.replace(path)
     return data

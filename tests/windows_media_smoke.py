@@ -13,6 +13,7 @@ import av
 package = types.ModuleType("relay_media_test")
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "h3_relay")]
 sys.modules[package.__name__] = package
+from relay_media_test.local_paths import child_path
 from relay_media_test.media_tools import find_media_tool, require_media_tool
 from relay_media_test.source_media import prepare_source
 
@@ -37,7 +38,14 @@ if __name__ == "__main__":
     assert sys.platform == "win32"
     os.environ["PATH"] = ""
     with tempfile.TemporaryDirectory(prefix="h3 relay ") as directory:
-        clip = Path(directory) / "source clip.mkv"
+        clip = child_path(directory, "source clip.mkv")
+        assert child_path(directory, clip) == clip
+        for name in (r"..\outside.mkv", r"C:relative.mkv", "clip.mkv:stream", r"\\server\share\clip.mkv"):
+            try:
+                child_path(directory, name)
+            except ValueError:
+                continue
+            raise AssertionError(f"Unexpected Windows path accepted: {name}")
         if "--no-binaries" in sys.argv:
             assert not find_media_tool("ffprobe") and not find_media_tool("ffmpeg")
             # Reuse the clip made in the complete-install step.

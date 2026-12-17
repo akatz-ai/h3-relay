@@ -22,9 +22,7 @@ import math
 import os
 import re
 import secrets
-import shutil
 import subprocess
-import sys
 import time
 import uuid
 import wave
@@ -36,6 +34,7 @@ from typing import Any
 import folder_paths
 
 from ... import cache as relay_cache
+from ...local_paths import child_path
 
 try:
     import av
@@ -91,9 +90,6 @@ from .nodes import (
     _streams_from_latent,
 )
 from .prompt_history import PromptHistoryStore
-from .prompt_optimizer import optimize_prompt_payload
-from .run_manager import RunArchiveManager
-from .asset_store import MAX_ASSET_BINDINGS, RunAssetStore
 
 
 _LOG = logging.getLogger("minimax_h3_context_loop.chain")
@@ -1792,76 +1788,13 @@ def _output_root() -> str:
     return os.path.abspath(folder_paths.get_output_directory())
 
 
-def _input_root() -> str:
-    return os.path.abspath(folder_paths.get_input_directory())
-
-
 def _run_dir(plan: dict[str, Any]) -> str:
     run_name = _safe_name(plan["run_name"], "h3_chain")
     cached = relay_cache.cache_path("h3_chains", run_name)
-    legacy = os.path.abspath(os.path.join(
-        _output_root(), "h3_chains", run_name
-    ))
-    if os.path.isdir(cached) or not os.path.isdir(legacy):
+    if os.path.isdir(cached):
         return cached
-    return legacy
-
-
-def _launch_directory(path: str) -> tuple[bool, str | None]:
-    """Ask the host desktop to reveal a directory without invoking a shell."""
-    try:
-        if os.name == "nt":
-            startfile = getattr(os, "startfile", None)
-            if startfile is None:
-                return False, "This Python build does not provide os.startfile."
-            startfile(path)
-            return True, None
-        if sys.platform == "darwin":
-            commands = [["open", path]]
-        else:
-            commands = []
-            xdg_open = shutil.which("xdg-open")
-            gio = shutil.which("gio")
-            if xdg_open:
-                commands.append([xdg_open, path])
-            if gio:
-                commands.append([gio, "open", path])
-        if not commands:
-            return False, "No supported host folder opener was found."
-
-        errors = []
-        for command in commands:
-            try:
-                result = subprocess.run(
-                    command, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE, timeout=5, check=False)
-            except subprocess.TimeoutExpired:
-                errors.append("%s timed out" % os.path.basename(command[0]))
-                continue
-            if result.returncode == 0:
-                return True, None
-            detail = result.stderr.decode("utf-8", errors="replace").strip()
-            errors.append(detail or "%s exited with status %d" % (
-                os.path.basename(command[0]), result.returncode))
-        return False, "; ".join(errors)
-    except OSError as exc:
-        return False, str(exc)
-
-
-def _open_run_output_directory(run_name: Any) -> dict[str, Any]:
-    normalized = _safe_name(run_name, "")
-    if not normalized:
-        raise ValueError("A non-empty H3 chain run_name is required.")
-    path = _run_dir({"run_name": normalized})
-    os.makedirs(path, exist_ok=True)
-    opened, error = _launch_directory(path)
-    return {
-        "ok": True,
-        "opened": bool(opened),
-        "run_name": normalized,
-        "path": path,
-        "error": str(error or ""),
-    }
+    legacy = child_path(_output_root(), "h3_chains", run_name)
+    return str(legacy) if legacy.is_dir() else cached
 
 
 def _relative_output_path(path: str) -> str:
@@ -1912,27 +1845,31 @@ def _publish_final_review_preview(
             exc)
 
 
+def _run_file(run_dir, *parts):
+    return str(child_path(run_dir, *parts))
+
+
 def _artifact_paths(plan: dict[str, Any], index: int) -> dict[str, str]:
     run_dir = _run_dir(plan)
     return {
         "run_dir": run_dir,
-        "segment": os.path.join(run_dir, "segments", "clip_%04d.mp4" % index),
-        "blend_segment": os.path.join(
+        "segment": _run_file(run_dir, "segments", "clip_%04d.mp4" % index),
+        "blend_segment": _run_file(
             run_dir, "blend_segments", "clip_%04d.mp4" % index),
-        "generated_audio": os.path.join(
+        "generated_audio": _run_file(
             run_dir, "generated_audio", "clip_%04d.wav" % index),
-        "checkpoint": os.path.join(run_dir, "checkpoints",
+        "checkpoint": _run_file(run_dir, "checkpoints",
                                    "clip_%04d.safetensors" % index),
-        "metadata": os.path.join(run_dir, "checkpoints", "clip_%04d.json" % index),
+        "metadata": _run_file(run_dir, "checkpoints", "clip_%04d.json" % index),
     }
 
 
 def _run_archive_paths(plan: dict[str, Any]) -> dict[str, str]:
     run_dir = _run_dir(plan)
     return {
-        "plan": os.path.join(run_dir, "plan.json"),
-        "workflow": os.path.join(run_dir, "workflow.json"),
-        "api_prompt": os.path.join(run_dir, "api_prompt.json"),
+        "plan": _run_file(run_dir, "plan.json"),
+        "workflow": _run_file(run_dir, "workflow.json"),
+        "api_prompt": _run_file(run_dir, "api_prompt.json"),
     }
 
 
@@ -3492,7 +3429,7 @@ class MiniMaxH3TaggedReferenceToVideo:
 
 
 def _external_prelude_paths(plan: dict[str, Any], fingerprint: str) -> dict[str, str]:
-    directory = os.path.join(_run_dir(plan), "source")
+    directory = _run_file(_run_dir(plan), "source")
     stem = "existing_video_%s" % str(fingerprint)[:20]
     return {
         "video": os.path.join(directory, stem + ".mp4"),
@@ -4057,82 +3994,6 @@ class MiniMaxH3ChainPlanStudio:
                    "and preview playback. The original Plan node is unchanged.")
 
     def passthrough(self, plan):
-        return (plan,)
-
-
-class MiniMaxH3ChainRunManager:
-    @classmethod
-    def INPUT_TYPES(cls):
-        inputs = {
-            "required": {
-                "plan": (PLAN_TYPE, {
-                    "tooltip": "Connect the active H3 Chain Plan. The Run "
-                               "Manager can replace that Plan's prompts and "
-                               "settings with a saved run after confirmation; "
-                               "execution passes the current Plan through."}),
-                "archive_images": ("BOOLEAN", {
-                    "default": True,
-                    "tooltip": "Keep content-addressed fallback copies of "
-                               "connected picture assets in the run folder."}),
-                "archive_audio": ("BOOLEAN", {
-                    "default": True,
-                    "tooltip": "Keep fallback copies of connected audio "
-                               "references and source tracks."}),
-                "archive_video": ("BOOLEAN", {
-                    "default": False,
-                    "tooltip": "Keep fallback copies of connected video "
-                               "assets. Disabled by default because videos "
-                               "can make a run archive very large."}),
-                "asset_bindings_json": ("STRING", {
-                    "default": "[]", "multiline": False,
-                    "dynamicPrompts": False,
-                    "tooltip": "Internal loader-binding manifest maintained "
-                               "by the Run Manager interface."}),
-            },
-            "optional": {},
-        }
-        for index in range(MAX_ASSET_BINDINGS):
-            inputs["optional"]["asset_%d" % index] = ("*", {
-                "rawLink": True,
-                "lazy": True,
-                "tooltip": "Connect a loader output to register its source "
-                           "file for this run. The manager reads the graph "
-                           "link without decoding or retaining the media."})
-        return inputs
-
-    RETURN_TYPES = (PLAN_TYPE,)
-    RETURN_NAMES = ("plan",)
-    OUTPUT_TOOLTIPS = (
-        "The connected Plan, unchanged. Put the manager inline when connected "
-        "asset bindings should be archived automatically on execution.",
-    )
-    FUNCTION = "passthrough"
-    CATEGORY = "conditioning/minimax/contex_loop"
-    DESCRIPTION = ("Browse output/h3_chains projects; restore a saved run's "
-                   "Plan and loader-backed reference assets; optionally keep "
-                   "content-addressed image, audio, and video fallbacks.")
-
-    def passthrough(self, plan, archive_images, archive_audio, archive_video,
-                    asset_bindings_json, **_assets):
-        try:
-            bindings = json.loads(str(asset_bindings_json or "[]"))
-            if not isinstance(bindings, list):
-                raise ValueError("asset_bindings_json must contain a list")
-            if bindings:
-                result = RunAssetStore(_output_root(), _input_root()).save(
-                    plan["run_name"], bindings, {
-                        "images": bool(archive_images),
-                        "audio": bool(archive_audio),
-                        "video": bool(archive_video),
-                    })
-                if result.get("warnings"):
-                    _LOG.warning(
-                        "H3 Run Manager asset archive warnings for %s: %s",
-                        plan["run_name"], "; ".join(result["warnings"]))
-        except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            # Recovery metadata is supplementary and must never waste a long
-            # H3 generation that already reached this pass-through.
-            _LOG.warning("H3 Run Manager could not archive assets: %s", exc)
         return (plan,)
 
 
@@ -4958,7 +4819,7 @@ def _review_video(plan: dict[str, Any], segment: dict[str, Any],
     audio_hash = _audio_fingerprint(audio_value)
     video_hash = str(segment.get("segment_sha256") or _file_sha256(source))
     index = int(segment["index"])
-    review_dir = os.path.join(_run_dir(plan), "reviews")
+    review_dir = _run_file(_run_dir(plan), "reviews")
     os.makedirs(review_dir, exist_ok=True)
     name = "clip_%04d.%s.%s.review.mp4" % (
         index, video_hash[:12], audio_hash[:12])
@@ -5398,7 +5259,7 @@ def _partial_manifest(state: dict[str, Any],
 
 
 def _manifest_path(plan: dict[str, Any]) -> str:
-    return os.path.join(_run_dir(plan), "manifest.json")
+    return _run_file(_run_dir(plan), "manifest.json")
 
 
 class MiniMaxH3ChainLoopEnd:
@@ -6310,11 +6171,7 @@ def _checkpoint_export_segments(manifest: dict[str, Any]) -> list[dict[str, Any]
 def _new_export_directory(manifest: dict[str, Any], export_name: str) -> str:
     run_name = _safe_name(manifest.get("run_name"), "h3_chain")
     name = _safe_name(export_name, "png_sequence")
-    base = os.path.abspath(os.path.join(
-        _output_root(), "h3_chains", run_name, "frames", name))
-    root = _output_root()
-    if os.path.commonpath([root, base]) != root:
-        raise ValueError("H3 PNG export path escapes the ComfyUI output directory.")
+    base = _run_file(_output_root(), "h3_chains", run_name, "frames", name)
     for suffix in range(0, 10000):
         candidate = base if suffix == 0 else "%s_%04d" % (base, suffix + 1)
         try:
@@ -6653,21 +6510,21 @@ class MiniMaxH3ChainAssemble:
                 generated_sidecar_audio, extension_frames, prelude)
 
         run_name = _safe_name(manifest.get("run_name"), "h3_chain")
-        run_dir = os.path.join(_output_root(), "h3_chains", run_name)
-        final_dir = os.path.join(run_dir, "final")
+        run_dir = child_path(_output_root(), "h3_chains", run_name)
+        final_dir = _run_file(run_dir, "final")
         os.makedirs(final_dir, exist_ok=True)
         final_name = _safe_name(_expand_filename_date(filename), "final")
-        final_path = os.path.join(final_dir, final_name + ".mp4")
+        final_path = _run_file(final_dir, final_name + ".mp4")
         if not overwrite_existing:
             final_path = _available_versioned_path(final_path)
         generated_sidecar_path = (
             os.path.splitext(final_path)[0] + ".generated.wav"
             if generated_sidecar_audio is not None else None)
-        concat_path = os.path.join(final_dir, ".concat.txt")
-        video_tmp = os.path.join(final_dir, ".video.tmp.mp4")
-        final_tmp = os.path.join(final_dir, ".final.tmp.mp4")
-        wav_tmp = os.path.join(final_dir, ".audio.tmp.wav")
-        metadata_tmp = os.path.join(final_dir, ".metadata.tmp.txt")
+        concat_path = _run_file(final_dir, ".concat.txt")
+        video_tmp = _run_file(final_dir, ".video.tmp.mp4")
+        final_tmp = _run_file(final_dir, ".final.tmp.mp4")
+        wav_tmp = _run_file(final_dir, ".audio.tmp.wav")
+        metadata_tmp = _run_file(final_dir, ".metadata.tmp.txt")
 
         segment_paths = []
         delivered_frames = []
@@ -8334,19 +8191,18 @@ class MiniMaxH3SteerAssemble:
         output_kind = (
             "raw" if str(sequence.get("output_profile")) == "raw_h3"
             else "enhanced")
-        final_dir = os.path.join(
-            _output_root(), "h3_chains", sequence["run_name"],
-            output_kind, "final")
+        run_name = _safe_name(sequence["run_name"], "h3_chain")
+        final_dir = _run_file(_output_root(), "h3_chains", run_name, output_kind, "final")
         os.makedirs(final_dir, exist_ok=True)
         final_name = _safe_name(
             _expand_filename_date(filename), "steerable_movie")
         final_path = _available_versioned_path(
-            os.path.join(final_dir, final_name + ".mp4"))
+            _run_file(final_dir, final_name + ".mp4"))
         token = uuid.uuid4().hex
-        concat = os.path.join(final_dir, ".%s.concat.txt" % token)
-        silent = os.path.join(final_dir, ".%s.video.mp4" % token)
-        wav = os.path.join(final_dir, ".%s.audio.wav" % token)
-        temporary = os.path.join(final_dir, ".%s.final.mp4" % token)
+        concat = _run_file(final_dir, ".%s.concat.txt" % token)
+        silent = _run_file(final_dir, ".%s.video.mp4" % token)
+        wav = _run_file(final_dir, ".%s.audio.wav" % token)
+        temporary = _run_file(final_dir, ".%s.final.mp4" % token)
         try:
             with open(concat, "w", encoding="utf-8") as handle:
                 for path in segment_paths:
@@ -8405,7 +8261,7 @@ def _assemble_review_partial(
 ) -> tuple[str, str]:
     manifest = _partial_manifest(state, segment)
     index = int(segment["index"])
-    partial_dir = os.path.join(_run_dir(state["plan"]), "partial")
+    partial_dir = _run_file(_run_dir(state["plan"]), "partial")
     manifest_path = os.path.join(
         partial_dir, "through_clip_%04d.manifest.json" % index)
     _atomic_json(manifest_path, manifest)
@@ -8438,751 +8294,12 @@ def _assemble_review_partial(
     return str(result["result"][0]), warning
 
 
-async def _submit_review_decision(request):
-    try:
-        body = await request.json()
-    except Exception:
-        return web.json_response({"error": "Expected a JSON request body."},
-                                 status=400)
-    token = str(body.get("token") or "")
-    pending = _PENDING_REVIEWS.get(token)
-    if pending is None:
-        return web.json_response(
-            {"error": "This H3 review is no longer pending."}, status=404)
-    future = pending["future"]
-    if future.done():
-        return web.json_response(
-            {"error": "This H3 review already has a decision."}, status=409)
-
-    action = str(body.get("action") or "")
-    if action not in ("approve", "retry", "reroll", "stop"):
-        return web.json_response({"error": "Unknown review action."}, status=400)
-
-    decision: dict[str, Any] = {"action": action}
-    if action in ("retry", "reroll"):
-        scene_prompt = str(body.get("scene_prompt") or "").strip()
-        prompt_prefix = str(
-            pending.get("public", {}).get("prompt_prefix") or "").strip()
-        if not scene_prompt and not prompt_prefix:
-            return web.json_response(
-                {"error": "Retry requires a scene prompt or shared prompt."},
-                status=400)
-        if len(scene_prompt) > 200000:
-            return web.json_response(
-                {"error": "The retry prompt is too large."}, status=400)
-        try:
-            raw_frames = _validate_h3_length(
-                body.get("length", pending.get("current_length")),
-                "H3 review retry length")
-        except (TypeError, ValueError) as exc:
-            return web.json_response({"error": str(exc)}, status=400)
-        if action == "reroll":
-            seed = secrets.randbits(64)
-            while seed == int(pending["current_seed"]):
-                seed = secrets.randbits(64)
-        else:
-            try:
-                seed = int(str(body.get("seed")))
-            except (TypeError, ValueError):
-                return web.json_response(
-                    {"error": "The retry seed must be an integer."}, status=400)
-            if seed < 0 or seed > MAX_SEED:
-                return web.json_response(
-                    {"error": "The retry seed is outside the uint64 range."},
-                    status=400)
-        decision = {
-            "action": "retry",
-            "scene_prompt": scene_prompt,
-            "seed": seed,
-            "raw_frames": raw_frames,
-        }
-        try:
-            _plan_with_review_revision(
-                pending["plan"],
-                int(pending["public"]["clip_index"]),
-                scene_prompt, seed, raw_frames)
-        except (TypeError, ValueError) as exc:
-            return web.json_response({"error": str(exc)}, status=400)
-
-    def resolve_on_execution_loop():
-        if not future.done():
-            future.set_result(decision)
-
-    try:
-        pending["loop"].call_soon_threadsafe(resolve_on_execution_loop)
-    except RuntimeError:
-        return web.json_response(
-            {"error": "This H3 review execution loop is no longer running."},
-            status=409)
-    return web.json_response({
-        "ok": True,
-        "action": decision["action"],
-        "seed": str(decision.get("seed", pending["current_seed"])),
-        "length": int(decision.get(
-            "raw_frames", pending["current_length"])),
-    })
-
-
-async def _list_pending_reviews(_request):
-    reviews = []
-    # HTTP and execution can run on different threads/loops. Snapshot first so
-    # a review resolving during recovery cannot invalidate this iteration and
-    # turn a browser's reconnect GET into an intermittent 500 response.
-    for item in list(_PENDING_REVIEWS.values()):
-        if item["future"].done():
-            continue
-        payload = dict(item["public"])
-        payload["server_now"] = time.time()
-        reviews.append(payload)
-    return web.json_response({"reviews": reviews})
-
-
-def _checkpoint_review_preview(
-        index: int, segment: dict[str, Any], review_dir: str,
-        review_filenames: list[str]) -> str | None:
-    video_hash = str(segment.get("segment_sha256") or "")[:12]
-    if not video_hash or not review_filenames:
-        return None
-    review_prefix = "clip_%04d.%s." % (int(index), video_hash)
-    previews = []
-    for candidate in review_filenames:
-        if (not candidate.startswith(review_prefix) or
-                not candidate.endswith(".review.mp4")):
-            continue
-        preview_path = os.path.join(review_dir, candidate)
-        try:
-            previews.append((os.path.getmtime(preview_path), preview_path))
-        except OSError:
-            # Review replacement is atomic, but an old revision may disappear
-            # while the browser is refreshing.
-            continue
-    return max(previews, key=lambda item: item[0])[1] if previews else None
-
-
-def _checkpoint_revision_owned_paths(
-        metadata_path: str, segment: dict[str, Any],
-        review_dir: str) -> list[str]:
-    """Return only immutable files owned by one checkpoint revision."""
-    paths = {os.path.abspath(metadata_path)}
-    for key in ("segment", "checkpoint", "prompt_file", "generated_audio",
-                "blend_segment", "revision_metadata"):
-        value = segment.get(key)
-        if isinstance(value, str) and value:
-            paths.add(_absolute_output_path(value))
-    index = int(segment.get("index", 0))
-    video_hash = str(segment.get("segment_sha256") or "")[:12]
-    if index > 0 and video_hash and os.path.isdir(review_dir):
-        prefix = "clip_%04d.%s." % (index, video_hash)
-        for candidate in os.listdir(review_dir):
-            if candidate.startswith(prefix) and candidate.endswith(".review.mp4"):
-                paths.add(os.path.abspath(os.path.join(review_dir, candidate)))
-    return sorted(paths)
-
-
-def _checkpoint_revision_size(
-        metadata_path: str, segment: dict[str, Any], review_dir: str) -> int:
-    total = 0
-    for path in _checkpoint_revision_owned_paths(
-            metadata_path, segment, review_dir):
-        try:
-            total += os.path.getsize(path)
-        except OSError:
-            continue
-    return total
-
-
-def _checkpoint_review_is_shared(
-        checkpoint_dir: str, metadata_path: str,
-        segment: dict[str, Any]) -> bool:
-    selected_hash = str(segment.get("segment_sha256") or "")
-    if not selected_hash or not os.path.isdir(checkpoint_dir):
-        return False
-    selected_metadata = os.path.abspath(metadata_path)
-    for candidate in os.listdir(checkpoint_dir):
-        if re.fullmatch(r"clip_\d{4}\.[0-9a-f]{32}\.json", candidate) is None:
-            continue
-        path = os.path.abspath(os.path.join(checkpoint_dir, candidate))
-        if path == selected_metadata:
-            continue
-        try:
-            other = _read_json(path).get("segment")
-            if (isinstance(other, dict) and
-                    str(other.get("segment_sha256") or "") == selected_hash):
-                return True
-        except (OSError, TypeError, ValueError, json.JSONDecodeError,
-                AttributeError):
-            continue
-    return False
-
-
-def _load_checkpoint_revision(
-        run_name: str, scene: Any, revision: Any
-) -> tuple[dict[str, Any], str]:
-    index = int(scene)
-    token = str(revision or "").strip().lower()
-    if index < 1 or index > MAX_SHOTS:
-        raise ValueError("Checkpoint scene must be between 1 and %d." % MAX_SHOTS)
-    if re.fullmatch(r"[0-9a-f]{32}", token) is None:
-        raise ValueError("Checkpoint revision must be a 32-character revision id.")
-    checkpoint_dir = os.path.join(
-        _output_root(), "h3_chains", run_name, "checkpoints")
-    metadata_path = os.path.join(
-        checkpoint_dir, "clip_%04d.%s.json" % (index, token))
-    if not os.path.isfile(metadata_path):
-        raise FileNotFoundError(
-            "Scene %d revision %s is no longer available." % (index, token[:8]))
-    metadata = _read_json(metadata_path)
-    if not isinstance(metadata, dict):
-        raise ValueError("Checkpoint revision metadata is not a JSON object.")
-    stored_run = str(metadata.get("run_name") or run_name)
-    if _safe_name(stored_run, "") != run_name:
-        raise ValueError("Checkpoint revision belongs to a different run.")
-    segment = metadata.get("segment")
-    if not isinstance(segment, dict):
-        raise ValueError("Checkpoint revision has no segment record.")
-    if int(segment.get("index", -1)) != index:
-        raise ValueError("Checkpoint revision belongs to a different scene.")
-    if str(segment.get("revision") or "").lower() != token:
-        raise ValueError("Checkpoint revision id does not match its metadata.")
-    _verify_segment_artifacts(segment, index)
-    return metadata, metadata_path
-
-
-def _active_checkpoint_revision(run_name: str, scene: int) -> str:
-    canonical = os.path.join(
-        _output_root(), "h3_chains", run_name, "checkpoints",
-        "clip_%04d.json" % int(scene))
-    if not os.path.isfile(canonical):
-        return ""
-    try:
-        metadata = _read_json(canonical)
-        segment = metadata.get("segment")
-        return str(segment.get("revision") or "").lower()
-    except (OSError, TypeError, ValueError, json.JSONDecodeError, AttributeError):
-        return ""
-
-
-def _checkpoint_plan_revision(segment: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "scene": int(segment["index"]),
-        "scene_id": str(segment.get("id") or ""),
-        "revision": str(segment.get("revision") or ""),
-        "prompt_prefix": str(segment.get("prompt_prefix") or ""),
-        "scene_prompt": str(segment.get("scene_prompt") or ""),
-        "seed": str(segment.get("seed") or "0"),
-        "steps": int(segment.get("steps", 0)),
-        "raw_frames": int(segment.get("raw_frames", 0)),
-        "video": _video_output_item(_absolute_output_path(segment["segment"])),
-    }
-
-
-async def _restore_checkpoint_revisions(request):
-    try:
-        body = await request.json()
-    except (json.JSONDecodeError, TypeError):
-        return web.json_response(
-            {"error": "Checkpoint recovery requires a JSON request."},
-            status=400)
-    try:
-        run_name = _safe_name(body.get("run_name", ""), "")
-        if not run_name:
-            raise ValueError("A non-empty H3 chain run_name is required.")
-        resume_scene = int(body.get("resume_scene", 0))
-        if resume_scene < 2 or resume_scene > MAX_SHOTS:
-            raise ValueError("Resume scene must be between 2 and %d." % MAX_SHOTS)
-        selections = body.get("revisions")
-        if not isinstance(selections, list):
-            raise ValueError("Checkpoint recovery requires a revision list.")
-        by_scene = {}
-        for selection in selections:
-            if not isinstance(selection, dict):
-                raise ValueError("Each checkpoint selection must be an object.")
-            scene = int(selection.get("scene", 0))
-            if scene in by_scene:
-                raise ValueError("Checkpoint scene %d was selected twice." % scene)
-            by_scene[scene] = str(selection.get("revision") or "")
-        expected = set(range(1, resume_scene))
-        if set(by_scene) != expected:
-            raise ValueError(
-                "Select exactly scenes 1 through %d before restoring this "
-                "resume chain." % (resume_scene - 1))
-
-        loaded = []
-        compatibility = None
-        prompt_prefix = None
-        for scene in range(1, resume_scene):
-            metadata, metadata_path = _load_checkpoint_revision(
-                run_name, scene, by_scene[scene])
-            current_compatibility = metadata.get("compatibility")
-            if compatibility is None:
-                compatibility = current_compatibility
-            elif _canonical_json(current_compatibility) != _canonical_json(
-                    compatibility):
-                raise ValueError(
-                    "Selected checkpoint revisions use different Plan "
-                    "compatibility settings.")
-            segment = metadata["segment"]
-            current_prefix = str(segment.get("prompt_prefix") or "")
-            if prompt_prefix is None:
-                prompt_prefix = current_prefix
-            elif current_prefix != prompt_prefix:
-                raise ValueError(
-                    "Selected checkpoint revisions use different shared prompts.")
-            if loaded:
-                predecessor = loaded[-1][1]["segment"]
-                expected_revision = str(
-                    segment.get("predecessor_revision") or "")
-                expected_hash = str(
-                    segment.get("predecessor_checkpoint_sha256") or "")
-                if (expected_revision and expected_revision != str(
-                        predecessor.get("revision") or "")):
-                    raise ValueError(
-                        "Scene %d revision was generated from a different "
-                        "scene %d revision." % (scene, scene - 1))
-                if (expected_hash and expected_hash != str(
-                        predecessor.get("checkpoint_sha256") or "")):
-                    raise ValueError(
-                        "Scene %d revision was generated from a different "
-                        "scene %d checkpoint." % (scene, scene - 1))
-            loaded.append((scene, metadata, metadata_path))
-
-        checkpoint_dir = os.path.join(
-            _output_root(), "h3_chains", run_name, "checkpoints")
-        originals = {}
-        committed = []
-        try:
-            for scene, metadata, _metadata_path in loaded:
-                canonical = os.path.join(
-                    checkpoint_dir, "clip_%04d.json" % scene)
-                originals[canonical] = (_read_json(canonical)
-                                        if os.path.isfile(canonical) else None)
-                _atomic_json(canonical, metadata)
-                committed.append(canonical)
-        except Exception:
-            for canonical in reversed(committed):
-                original = originals.get(canonical)
-                try:
-                    if original is None:
-                        _safe_unlink(canonical)
-                    else:
-                        _atomic_json(canonical, original)
-                except Exception:
-                    _LOG.exception(
-                        "Could not roll back checkpoint pointer %s", canonical)
-            raise
-
-        restored = [
-            _checkpoint_plan_revision(metadata["segment"])
-            for _scene, metadata, _metadata_path in loaded
-        ]
-        return web.json_response({
-            "ok": True,
-            "run_name": run_name,
-            "resume_scene": resume_scene,
-            "restored": restored,
-            "message": "Restored scenes 1 through %d; resume scene %d is ready."
-                       % (resume_scene - 1, resume_scene),
-        })
-    except FileNotFoundError as exc:
-        return web.json_response({"error": str(exc)}, status=404)
-    except (OSError, TypeError, ValueError, json.JSONDecodeError, KeyError) as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-
-
-async def _delete_checkpoint_revision(request):
-    try:
-        body = await request.json()
-    except (json.JSONDecodeError, TypeError):
-        return web.json_response(
-            {"error": "Checkpoint revision deletion requires JSON."},
-            status=400)
-    try:
-        run_name = _safe_name(body.get("run_name", ""), "")
-        if not run_name:
-            raise ValueError("A non-empty H3 chain run_name is required.")
-        scene = int(body.get("scene", 0))
-        revision = str(body.get("revision") or "").strip().lower()
-        if _active_checkpoint_revision(run_name, scene) == revision:
-            return web.json_response(
-                {"error": "The active checkpoint revision cannot be deleted. "
-                          "Restore a different revision first."}, status=409)
-        metadata, metadata_path = _load_checkpoint_revision(
-            run_name, scene, revision)
-        run_dir = os.path.join(_output_root(), "h3_chains", run_name)
-        review_dir = os.path.join(run_dir, "reviews")
-        owned = _checkpoint_revision_owned_paths(
-            metadata_path, metadata["segment"], review_dir)
-        checkpoint_dir = os.path.join(run_dir, "checkpoints")
-        if _checkpoint_review_is_shared(
-                checkpoint_dir, metadata_path, metadata["segment"]):
-            absolute_review_dir = os.path.abspath(review_dir)
-            owned = [path for path in owned if os.path.commonpath(
-                [absolute_review_dir, path]) != absolute_review_dir]
-        canonical = os.path.abspath(os.path.join(
-            run_dir, "checkpoints", "clip_%04d.json" % scene))
-        allowed_roots = [os.path.abspath(os.path.join(run_dir, name)) for name in (
-            "segments", "checkpoints", "generated_audio", "blend_segments",
-            "reviews")]
-        expected_prefix = "clip_%04d.%s" % (scene, revision)
-        absolute_review_dir = os.path.abspath(review_dir)
-        for path in owned:
-            if path == canonical:
-                raise ValueError("Refusing to delete an active checkpoint pointer.")
-            if not any(os.path.commonpath([root, path]) == root
-                       for root in allowed_roots):
-                raise ValueError("Checkpoint revision owns an unexpected path.")
-            if (os.path.commonpath([absolute_review_dir, path]) !=
-                    absolute_review_dir and
-                    not os.path.basename(path).startswith(expected_prefix)):
-                raise ValueError(
-                    "Checkpoint revision references a file owned by another "
-                    "revision.")
-
-        existing = [path for path in owned if os.path.isfile(path)]
-        owned_sizes = {path: os.path.getsize(path) for path in existing}
-        transaction = uuid.uuid4().hex
-        staged = []
-        try:
-            for path in existing:
-                temporary = "%s.delete.%s.tmp" % (path, transaction)
-                os.replace(path, temporary)
-                staged.append((path, temporary))
-        except Exception:
-            for original, temporary in reversed(staged):
-                try:
-                    os.replace(temporary, original)
-                except Exception:
-                    _LOG.exception(
-                        "Could not roll back staged checkpoint deletion %s",
-                        original)
-            raise
-        failed = []
-        for _original, temporary in staged:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                failed.append(temporary)
-        if failed:
-            _LOG.warning(
-                "Checkpoint revision deletion left %d staged files: %s",
-                len(failed), ", ".join(failed))
-        failed_set = set(failed)
-        reclaimed = sum(
-            owned_sizes[original] for original, temporary in staged
-            if temporary not in failed_set)
-        return web.json_response({
-            "ok": True,
-            "run_name": run_name,
-            "scene": scene,
-            "revision": revision,
-            "deleted_files": len(existing) - len(failed),
-            "reclaimed_bytes": reclaimed,
-            "message": "Deleted scene %d revision %s." % (
-                scene, revision[:8]),
-        })
-    except FileNotFoundError as exc:
-        return web.json_response({"error": str(exc)}, status=404)
-    except (OSError, TypeError, ValueError, json.JSONDecodeError, KeyError) as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-
-
-async def _list_saved_checkpoints(request):
-    run_name = _safe_name(request.query.get("run_name", ""), "")
-    if not run_name:
-        return web.json_response(
-            {"error": "A non-empty H3 chain run_name is required."}, status=400)
-    checkpoint_dir = os.path.join(
-        _output_root(), "h3_chains", run_name, "checkpoints")
-    review_dir = os.path.join(
-        _output_root(), "h3_chains", run_name, "reviews")
-    try:
-        review_filenames = os.listdir(review_dir) if os.path.isdir(review_dir) else []
-    except OSError:
-        review_filenames = []
-    checkpoints = []
-    revisions_by_key: dict[tuple[int, str], dict[str, Any]] = {}
-    if os.path.isdir(checkpoint_dir):
-        for filename in sorted(os.listdir(checkpoint_dir)):
-            match = re.fullmatch(r"clip_(\d{4})\.json", filename)
-            if match is None:
-                continue
-            try:
-                metadata = _read_json(os.path.join(checkpoint_dir, filename))
-                segment = metadata.get("segment")
-                if not isinstance(segment, dict):
-                    continue
-                index = int(segment.get("index", int(match.group(1))))
-                if index != int(match.group(1)):
-                    continue
-                segment_path = _absolute_output_path(segment["segment"])
-                checkpoint_path = _absolute_output_path(segment["checkpoint"])
-                ready = (os.path.isfile(segment_path) and
-                         os.path.isfile(checkpoint_path))
-                item = {
-                    "scene": index,
-                    "scene_id": str(segment.get("id") or "clip_%04d" % index),
-                    "revision": str(segment.get("revision") or ""),
-                    "resume_scene": index + 1,
-                    "ready": ready,
-                    "raw_frames": int(segment.get("raw_frames", 0)),
-                    "delivered_frames": int(segment.get("delivered_frames", 0)),
-                }
-                if os.path.isfile(segment_path):
-                    item["video"] = _video_output_item(segment_path)
-                    preview = _checkpoint_review_preview(
-                        index, segment, review_dir, review_filenames)
-                    if preview is not None:
-                        item["preview_video"] = _video_output_item(preview)
-                partial_path = os.path.join(
-                    _output_root(), "h3_chains", run_name, "final",
-                    "partial_through_clip_%04d.mp4" % index)
-                if os.path.isfile(partial_path):
-                    item["partial_video"] = _video_output_item(partial_path)
-                checkpoints.append(item)
-            except (OSError, TypeError, ValueError, json.JSONDecodeError,
-                    KeyError):
-                continue
-        active_revisions = {
-            int(item["scene"]): str(item.get("revision") or "")
-            for item in checkpoints
-        }
-        for filename in sorted(os.listdir(checkpoint_dir)):
-            match = re.fullmatch(
-                r"clip_(\d{4})\.([0-9a-f]{32})\.json", filename)
-            if match is None:
-                continue
-            try:
-                metadata_path = os.path.join(checkpoint_dir, filename)
-                metadata = _read_json(metadata_path)
-                segment = metadata.get("segment")
-                if not isinstance(segment, dict):
-                    continue
-                index = int(segment.get("index", int(match.group(1))))
-                revision = str(segment.get("revision") or match.group(2))
-                if (index != int(match.group(1)) or
-                        revision != match.group(2)):
-                    continue
-                segment_path = _absolute_output_path(segment["segment"])
-                checkpoint_path = _absolute_output_path(segment["checkpoint"])
-                ready = (os.path.isfile(segment_path) and
-                         os.path.isfile(checkpoint_path))
-                size_bytes = _checkpoint_revision_size(
-                    metadata_path, segment, review_dir)
-                item = {
-                    "scene": index,
-                    "scene_id": str(
-                        segment.get("id") or "clip_%04d" % index),
-                    "revision": revision,
-                    "active": active_revisions.get(index) == revision,
-                    "ready": ready,
-                    "raw_frames": int(segment.get("raw_frames", 0)),
-                    "delivered_frames": int(
-                        segment.get("delivered_frames", 0)),
-                    "seed": str(segment.get("seed") or ""),
-                    "steps": int(segment.get("steps", 0)),
-                    "predecessor_revision": str(
-                        segment.get("predecessor_revision") or ""),
-                    "predecessor_checkpoint_sha256": str(
-                        segment.get("predecessor_checkpoint_sha256") or ""),
-                    "created_at": datetime.fromtimestamp(
-                        os.path.getmtime(metadata_path)).isoformat(
-                            timespec="seconds"),
-                    "size_bytes": size_bytes,
-                }
-                prompt = str(segment.get("scene_prompt") or "").strip()
-                if prompt:
-                    item["prompt_preview"] = re.sub(
-                        r"\s+", " ", prompt)[:180]
-                if os.path.isfile(segment_path):
-                    item["video"] = _video_output_item(segment_path)
-                    preview = _checkpoint_review_preview(
-                        index, segment, review_dir, review_filenames)
-                    if preview is not None:
-                        item["preview_video"] = _video_output_item(preview)
-                revisions_by_key[(index, revision)] = item
-            except (OSError, TypeError, ValueError, json.JSONDecodeError,
-                    KeyError):
-                continue
-    return web.json_response({
-        "run_name": run_name,
-        "checkpoints": checkpoints,
-        "revisions": sorted(
-            revisions_by_key.values(),
-            key=lambda item: (int(item["scene"]), item["created_at"],
-                              item["revision"])),
-    })
-
-
-async def _open_run_folder(request):
-    try:
-        body = await request.json()
-    except Exception:
-        return web.json_response(
-            {"error": "The output-folder request must contain JSON."},
-            status=400)
-    if not isinstance(body, dict):
-        return web.json_response(
-            {"error": "The output-folder request must contain a JSON object."},
-            status=400)
-    try:
-        payload = await asyncio.to_thread(
-            _open_run_output_directory, body.get("run_name"))
-    except ValueError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    except OSError as exc:
-        return web.json_response(
-            {"error": "Could not create the H3 run folder: %s" % exc},
-            status=500)
-    return web.json_response(payload)
-
-
-async def _get_prompt_history(request):
-    run_name = request.query.get("run_name", "")
-    scene_id = request.query.get("scene_id", "")
-    revision = request.query.get("revision", "")
-    store = PromptHistoryStore(_output_root())
-    try:
-        if revision:
-            payload = await asyncio.to_thread(
-                store.get, run_name, scene_id, revision)
-        else:
-            payload = await asyncio.to_thread(store.list, run_name, scene_id)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    return web.json_response(payload)
-
-
-async def _update_prompt_history(request):
-    try:
-        body = await request.json()
-    except Exception:
-        return web.json_response(
-            {"error": "The prompt-history request must contain JSON."},
-            status=400)
-    if not isinstance(body, dict):
-        return web.json_response(
-            {"error": "The prompt-history request must contain a JSON object."},
-            status=400)
-    action = str(body.get("action") or "")
-    store = PromptHistoryStore(_output_root())
-    try:
-        if action == "save":
-            payload = await asyncio.to_thread(
-                store.save_draft,
-                body.get("run_name"), body.get("scene_id"),
-                body.get("prompt", ""), body.get("parent_revision"))
-        elif action == "activate":
-            payload = await asyncio.to_thread(
-                store.activate,
-                body.get("run_name"), body.get("scene_id"),
-                body.get("revision"))
-        else:
-            return web.json_response(
-                {"error": "Unknown prompt-history action."}, status=400)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    return web.json_response(payload)
-
-
-async def _list_saved_runs(_request):
-    try:
-        runs = await asyncio.to_thread(
-            RunArchiveManager(_output_root(), _input_root()).list_runs)
-    except OSError as exc:
-        return web.json_response(
-            {"error": "Could not scan H3 runs: %s" % exc}, status=500)
-    return web.json_response({"runs": runs})
-
-
-async def _load_saved_run(request):
-    run_name = request.query.get("run_name", "")
-    try:
-        payload = await asyncio.to_thread(
-            RunArchiveManager(_output_root(), _input_root()).load_run, run_name)
-    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    return web.json_response(payload)
-
-
-async def _save_run_assets(request):
-    try:
-        body = await request.json()
-    except (json.JSONDecodeError, TypeError):
-        return web.json_response(
-            {"error": "The asset request must contain JSON."}, status=400)
-    if not isinstance(body, dict):
-        return web.json_response(
-            {"error": "The asset request must contain a JSON object."}, status=400)
-    try:
-        payload = await asyncio.to_thread(
-            RunAssetStore(_output_root(), _input_root()).save,
-            body.get("run_name"), body.get("bindings"), {
-                "images": bool(body.get("archive_images", True)),
-                "audio": bool(body.get("archive_audio", True)),
-                "video": bool(body.get("archive_video", False)),
-            })
-    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    return web.json_response(payload)
-
-
-async def _optimize_scene_prompt(request):
-    try:
-        body = await request.json()
-    except (json.JSONDecodeError, TypeError):
-        return web.json_response(
-            {"error": "The prompt optimizer request must contain JSON."},
-            status=400)
-    try:
-        payload = await optimize_prompt_payload(body)
-    except ValueError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    except RuntimeError as exc:
-        return web.json_response({"error": str(exc)}, status=502)
-    except Exception:
-        _LOG.exception("Direct prompt optimization failed")
-        return web.json_response(
-            {"error": "Direct prompt optimization failed unexpectedly. "
-             "Check the ComfyUI server log."}, status=500)
-    return web.json_response(payload)
-
-
-if (False and PromptServer is not None and web is not None and
-        getattr(PromptServer, "instance", None) is not None):
-    PromptServer.instance.routes.post(
-        "/minimax_h3_context_loop/review")(_submit_review_decision)
-    PromptServer.instance.routes.get(
-        "/minimax_h3_context_loop/reviews")(_list_pending_reviews)
-    PromptServer.instance.routes.get(
-        "/minimax_h3_context_loop/checkpoints")(_list_saved_checkpoints)
-    PromptServer.instance.routes.post(
-        "/minimax_h3_context_loop/checkpoint-revisions/restore")(
-            _restore_checkpoint_revisions)
-    PromptServer.instance.routes.post(
-        "/minimax_h3_context_loop/checkpoint-revisions/delete")(
-            _delete_checkpoint_revision)
-    PromptServer.instance.routes.post(
-        "/minimax_h3_context_loop/open-run-folder")(_open_run_folder)
-    PromptServer.instance.routes.get(
-        "/minimax_h3_context_loop/prompt-history")(_get_prompt_history)
-    PromptServer.instance.routes.post(
-        "/minimax_h3_context_loop/prompt-history")(_update_prompt_history)
-    PromptServer.instance.routes.get(
-        "/minimax_h3_context_loop/runs")(_list_saved_runs)
-    PromptServer.instance.routes.get(
-        "/minimax_h3_context_loop/run")(_load_saved_run)
-    PromptServer.instance.routes.post(
-        "/minimax_h3_context_loop/run-assets")(_save_run_assets)
-    PromptServer.instance.routes.post(
-        "/minimax_h3_context_loop/prompt-optimize")(_optimize_scene_prompt)
-
-
+# Relay does not expose the upstream Studio HTTP API or desktop launcher.
 CHAIN_NODE_CLASS_MAPPINGS = {
     "MiniMaxH3ChainPlan": MiniMaxH3ChainPlan,
     "MiniMaxH3ChainScenePromptEditor": MiniMaxH3ChainScenePromptEditor,
     "MiniMaxH3ChainRichScenePromptEditor": MiniMaxH3ChainRichScenePromptEditor,
     "MiniMaxH3ChainPlanStudio": MiniMaxH3ChainPlanStudio,
-    "MiniMaxH3ChainRunManager": MiniMaxH3ChainRunManager,
     "MiniMaxH3ChainFirstSceneImage": MiniMaxH3ChainFirstSceneImage,
     "MiniMaxH3ChainFrameIndexSwitch": MiniMaxH3ChainFrameIndexSwitch,
     "MiniMaxH3ReferenceVideoPrepare": MiniMaxH3ReferenceVideoPrepare,
@@ -9224,7 +8341,6 @@ CHAIN_NODE_DISPLAY_NAME_MAPPINGS = {
     "MiniMaxH3ChainRichScenePromptEditor": (
         "MiniMax H3 Rich Scene Prompt Editor (Experimental)"),
     "MiniMaxH3ChainPlanStudio": "MiniMax H3 Plan Studio (Experimental)",
-    "MiniMaxH3ChainRunManager": "MiniMax H3 Run Manager",
     "MiniMaxH3ChainFirstSceneImage": "MiniMax H3 Frame Gate",
     "MiniMaxH3ChainFrameIndexSwitch": "MiniMax H3 Frame Index Switch",
     "MiniMaxH3ReferenceVideoPrepare": "MiniMax H3 Reference Video Prep",

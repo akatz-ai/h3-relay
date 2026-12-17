@@ -16,6 +16,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from ...local_paths import child_path
+
 
 FORMAT = "h3_scene_prompt_history_v1"
 MAX_PROMPT_LENGTH = 200_000
@@ -70,10 +72,7 @@ class PromptHistoryStore:
     def _scene_dir(self, run_name: Any, scene_id: Any) -> tuple[str, str, str]:
         run = _safe_component(run_name, "H3 chain run_name")
         scene = _safe_component(scene_id, "scene ID")
-        path = os.path.abspath(os.path.join(
-            self.output_root, "h3_chains", run, "prompt_history", scene))
-        if os.path.commonpath([self.output_root, path]) != self.output_root:
-            raise ValueError("Prompt history path escapes the output directory.")
+        path = str(child_path(self.output_root, "h3_chains", run, "prompt_history", scene))
         return path, run, scene
 
     @staticmethod
@@ -87,7 +86,7 @@ class PromptHistoryStore:
         }
 
     def _load_index(self, directory: str, run: str, scene: str) -> dict[str, Any]:
-        path = os.path.join(directory, "index.json")
+        path = str(child_path(directory, "index.json"))
         if not os.path.isfile(path):
             return self._empty_index(run, scene)
         with open(path, "r", encoding="utf-8") as handle:
@@ -109,7 +108,7 @@ class PromptHistoryStore:
     def _revision_path(directory: str, revision_id: str) -> str:
         if re.fullmatch(r"[0-9a-f]{32}", revision_id) is None:
             raise ValueError("Unknown prompt revision.")
-        return os.path.join(directory, "%s.json" % revision_id)
+        return str(child_path(directory, "%s.json" % revision_id))
 
     def _read_revision(self, directory: str, revision_id: str) -> dict[str, Any]:
         path = self._revision_path(directory, revision_id)
@@ -162,7 +161,7 @@ class PromptHistoryStore:
         return None
 
     def _write_index(self, directory: str, index: dict[str, Any]) -> None:
-        _atomic_json(os.path.join(directory, "index.json"), index)
+        _atomic_json(str(child_path(directory, "index.json")), index)
 
     def _create(self, directory: str, index: dict[str, Any], prompt: str,
                 parent_id: str | None) -> dict[str, Any]:

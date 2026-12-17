@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from . import removal_cache, removal_previews, removal_inputs
+from .local_paths import annotated_media
 from .toolkit import H3RelayAppendWindow
 
 
@@ -29,7 +30,10 @@ def graph_identity(graph):
             if field in fields:
                 path = folder_paths.get_full_path(fields[field], value)
             elif field in ("image", "file", "mask_file"):
-                path = folder_paths.get_annotated_filepath(value)
+                try:
+                    path = annotated_media(value)
+                except FileNotFoundError:
+                    continue
             if path and Path(path).is_file():
                 stat = Path(path).stat()
                 files[field] = [str(Path(path).resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from . import removal_cache
+from .local_paths import annotated_media, child_path
 
 VERSION = 1
 # Unknown/stochastic upstream nodes fall back to ordinary evaluation. Do not
@@ -47,7 +48,7 @@ def signature(execution_prompt, node_id, expand_pixels, input_names=None):
             files = {}
             if kind in {"LoadVideo", "LoadImage"}:
                 field = "file" if kind == "LoadVideo" else "image"
-                path = Path(folder_paths.get_annotated_filepath(node["inputs"][field]))
+                path = annotated_media(node["inputs"][field])
                 files[field] = {"sha256": removal_cache.file_hash(path)}
             for field, category in MODEL_FIELDS.items():
                 name = node["inputs"].get(field)
@@ -80,9 +81,9 @@ def paths(scope, key):
     import re
     if not re.fullmatch(r"[0-9a-f]{64}", scope) or not re.fullmatch(r"[0-9a-f]{64}", key):
         raise ValueError("Invalid prepared-mask cache key")
-    directory = removal_cache.root() / "prepared" / scope
+    directory = child_path(removal_cache.root(), "prepared", scope)
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / (key + ".json"), directory / (key + ".pt")
+    return child_path(directory, key + ".json"), child_path(directory, key + ".pt")
 
 
 def available(scope, key):
@@ -95,14 +96,14 @@ def available(scope, key):
 def save(scope, key, frames):
     import torch
     metadata, tensor = paths(scope, key)
-    temporary = tensor.with_suffix(".part")
+    temporary = child_path(tensor.parent, key + ".part")
     frames = frames.detach().cpu().contiguous()
     torch.save({"frames": frames}, temporary)
     temporary.replace(tensor)
     data = {"version": VERSION, "scope": scope, "key": key,
             "sha256": removal_cache.file_hash(tensor),
             "frames_sha256": removal_cache.tensor_hash(frames), "shape": list(frames.shape)}
-    temporary = metadata.with_suffix(".part")
+    temporary = child_path(metadata.parent, key + ".part")
     temporary.write_text(json.dumps(data), encoding="utf-8")
     temporary.replace(metadata)
     return data
