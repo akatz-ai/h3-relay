@@ -278,7 +278,11 @@ explicitly instead of silently generating with dense attention.
 ## Installation
 
 In ComfyUI Manager, search for **H3 Relay**, install the node pack, and restart
-ComfyUI. On Windows x64, Manager installs FFmpeg and FFprobe with the node pack.
+ComfyUI. On Windows x64, Manager requests FFmpeg and FFprobe at restart.
+If either executable is missing, **H3 · Prepare Source** and **H3 Prepare
+Video** use ComfyUI’s built-in PyAV automatically. No PATH changes or separate
+FFmpeg installation are needed for these nodes. If an older build still says
+“could not find ffprobe”, update H3 Relay to 2.0.3 or newer and restart ComfyUI.
 
 For a manual installation:
 
@@ -301,7 +305,9 @@ Install the separately licensed model files described in `MODELS.md` and restart
   **H3 Ultimate 2× Enhance**; neither is required by other Relay nodes
 - LTX 2.5 model, VAE, distilled LoRA, pixel-spatial upscaler and text encoder
 - A ComfyUI-compatible frame-interpolation checkpoint for interpolation
-- FFmpeg and FFprobe (bundled dependency on Windows x64, on PATH elsewhere)
+- FFmpeg for specialized exports such as the 16-bit continuation master
+  (Manager dependency on Windows x64, on PATH elsewhere). Source preparation
+  can use PyAV instead of the FFmpeg and FFprobe executables.
 
 Person Remover has a separate model list and needs newer native H3/SAM3 nodes;
 see [its requirements](docs/person-remover-v1.md#requirements-and-limits).
@@ -312,6 +318,15 @@ native H3 history anchors, it installs a guarded process-local packed-layout
 compatibility layer immediately before the first sliding continuation. The
 fallback self-tests before activation, leaves ordinary layouts unchanged, and
 fails closed when another unknown H3 layout extension owns the same hook.
+
+**One missing video plane in an H3 sampler.** If a shape mismatch in
+`_embed_and_pack` appears with **ComfyUI-MiniMax-H3-Extend** and
+**IAMCCS Motion Context Variant** installed, temporarily disable both in
+Manager and restart ComfyUI. Retry the same workflow. This resolved
+[issue #4](https://github.com/akatz-ai/h3-relay/issues/4) for the reporter on
+ComfyUI 0.45.4. To isolate the conflict, re-enable one pack at a time and
+restart between tests. Please include the startup log and workflow when
+reporting which combination fails.
 
 H3 Relay does not redistribute model weights. The example workflow contains
 an embedded installation note with the exact filenames, official download
@@ -492,8 +507,8 @@ Update H3 Relay to current `main`, restart ComfyUI, then refresh the browser.
 The separate `labs-video-prep` package is no longer required; if installed, remove
 that duplicate package so ComfyUI does not select its older implementation.
 
-The preparation node uses FFmpeg, FFprobe and ComfyUI's VIDEO
-API. It runs on CPU, normalizes to 24 fps, preserves aspect ratio with a small
+The preparation node uses ComfyUI's VIDEO API with FFmpeg and FFprobe or PyAV.
+It runs on CPU, normalizes to 24 fps, preserves aspect ratio with a small
 center crop to a 32-pixel grid, and uses pixel budgets of 500,000 (`480`) or
 1,000,000 (`768`). Duration `0` keeps the full clip; positive values select the
 nearest `17n+5` frame length and never extend the actual source. The summary

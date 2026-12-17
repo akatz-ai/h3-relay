@@ -16,3 +16,8 @@ __pycache__/
 h3_relay/vendor/spectrum/objective_media.py
 h3_relay/vendor/spectrum/objective_media_bounded.py
 h3_relay/vendor/spectrum/objective_media_nodes.py
+
+# Unused upstream Studio network client and run browser. Their routes are not part of Relay.
+h3_relay/vendor/context_loop/prompt_optimizer.py
+h3_relay/vendor/context_loop/run_manager.py
+h3_relay/vendor/context_loop/asset_store.py

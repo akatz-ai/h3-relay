@@ -5,7 +5,6 @@ Detection, tracking, and ordinary mask operations remain native ComfyUI nodes.
 """
 import hashlib
 import json
-from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -15,19 +14,7 @@ import folder_paths
 import comfy.model_management
 import comfy.utils
 
-
-def _saved_mask_path(mask_file):
-    """Validate before change detection as well as execution opens the file."""
-    root = Path(folder_paths.get_input_directory()).resolve()
-    try:
-        path = (root / mask_file).resolve()
-    except (OSError, RuntimeError) as exc:
-        raise ValueError('Mask path cannot be resolved') from exc
-    if not path.is_relative_to(root):
-        raise ValueError('Mask must be inside ComfyUI input')
-    if not path.is_file():
-        raise ValueError('Mask must be an existing regular file inside ComfyUI input')
-    return path
+from .local_paths import child_path, staged_npz
 
 
 def _mask_sha256(path):
@@ -59,9 +46,9 @@ class SavedPersonMask:
     CATEGORY='H3 Relay/mask tools'
     @classmethod
     def IS_CHANGED(cls,mask_file,**kwargs):
-        return _mask_sha256(_saved_mask_path(mask_file))
+        return _mask_sha256(staged_npz(mask_file))
     def load(self,mask_file,images,source_frames,expansion_px):
-        p = _saved_mask_path(mask_file)
+        p = staged_npz(mask_file)
         with np.load(p,allow_pickle=False) as z:
             raw=z['mask']
             if 'present' in z and not z['present'].all():raise ValueError('Saved mask has unreviewed missing frames')
@@ -89,8 +76,9 @@ class SaveMaskNPZ:
     OUTPUT_NODE=True
     CATEGORY='H3 Relay/mask tools'
     def save(self,masks,filename_prefix,frames):
-        root=Path(folder_paths.get_output_directory()).resolve();p=(root/(filename_prefix+'.npz')).resolve()
-        if not p.is_relative_to(root):raise ValueError('Output outside output directory')
+        p = child_path(folder_paths.get_output_directory(), filename_prefix + ".npz")
+        if p.suffix.lower() != ".npz":
+            raise ValueError("Mask destination must be an NPZ file")
         if len(masks)<frames:raise ValueError('Insufficient mask frames')
         p.parent.mkdir(parents=True,exist_ok=True);np.savez_compressed(p,mask=(masks[:frames].cpu().numpy()>.5))
         return {'ui':{'mask_files':[{'path':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'frames':frames}]}}
@@ -213,15 +201,7 @@ class RefinePersonMask:
     def IS_CHANGED(cls, prior_file, **kwargs):
         if not prior_file:
             return "no-prior"
-        return hashlib.sha256(cls.prior_path(prior_file).read_bytes()).hexdigest()
-
-    @staticmethod
-    def prior_path(name):
-        root = Path(folder_paths.get_input_directory()).resolve()
-        p = (root / name).resolve()
-        if not p.is_relative_to(root):
-            raise ValueError("Prior mask must be a staged input")
-        return p
+        return _mask_sha256(staged_npz(prior_file))
 
     def refine(self, model, image, positive_coords, negative_coords, prior_file, frame):
         if len(image) != 1:
@@ -251,7 +231,7 @@ class RefinePersonMask:
         }
         logits = None
         if prior_file:
-            with np.load(self.prior_path(prior_file), allow_pickle=False) as z:
+            with np.load(staged_npz(prior_file), allow_pickle=False) as z:
                 raw = z["mask"]
                 if raw.ndim != 3 or frame >= len(raw):
                     raise ValueError("Prior mask frame is outside the saved timeline")

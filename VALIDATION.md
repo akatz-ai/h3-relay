@@ -1,5 +1,32 @@
 # Validation record
 
+## H3 Relay 2.0.3 candidate — portable source preparation
+
+The portable test used Windows x64 embedded Python 3.13.9 under Wine,
+ComfyUI source at `10cdd12609eb17e8a90f2a2dd811b1c82f6107e7`, PyAV
+17.0.1, cached Registry ZIPs and an offline pip wheel directory. It ran
+Manager's install and startup code directly. This did not start a native
+Windows desktop, the full frontend or a GPU model.
+
+1. Manager 4.6 installed the Registry 2.0.2 files and queued dependencies.
+   Before restart, Relay's executable lookup raised the reported FFprobe error.
+   With the Windows wheel available, restart installed both executables.
+2. Manager 4.2.2 switched 2.0.1 to 2.0.2 successfully with the wheel present.
+   Withhold the wheel from the offline directory and repeat the switch.
+   Pip fails, the dependency queue clears, and the installed version is 2.0.2.
+   Executable lookup still fails. A switch to the same version can skip installation.
+3. Switch to a local candidate ZIP with the wheel still unavailable. Source
+   preparation succeeds with an empty PATH. The Windows smoke test exercises
+   both complete and missing-wheel installs with the same 30 fps clip, checking
+   24 fps output and audio for the full second and a 12-frame trim. On the CLI
+   path a nominal 12,000 samples measured 11,996 before final slicing.
+4. A separate 90-degree display-rotated H.264/AAC fixture matched the FFmpeg
+   reference on all 24 prepared frames. Linux ComfyUI CPU tests exercise the
+   node itself, including silent input, duration limits and padding.
+
+This reproduces a failure mechanism. Diagnosing any particular installation
+requires its Manager startup log.
+
 ## Person Remover V1 (2026-10-07 UTC)
 
 Native H3/SAM3 removal tests used ComfyUI 0.37.0, frontend 1.53.6,

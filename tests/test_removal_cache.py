@@ -1,5 +1,5 @@
 """Raw checkpoint fidelity, prefix dependency rules, and stale-lock rejection."""
-import importlib.util
+from module_fixture import load
 import json
 from pathlib import Path
 import tempfile
@@ -9,9 +9,7 @@ from unittest.mock import patch
 
 import torch
 
-spec = importlib.util.spec_from_file_location("removal_cache", Path(__file__).parents[1] / "h3_relay/removal_cache.py")
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+m = load("removal_cache")
 
 
 class CacheTests(unittest.TestCase):
@@ -77,8 +75,7 @@ class CacheTests(unittest.TestCase):
     def test_saved_window_is_exact_and_survives_module_reload(self):
         record = self.save()
         # Restore through a new module instance, without any in-memory cache.
-        again = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(again)
+        again = load("removal_cache")
         frames, audio = again.load(self.scope, record["record_id"], "config")
         self.assertTrue(torch.equal(frames, self.frames))
         self.assertTrue(torch.equal(audio["waveform"], self.audio["waveform"]))

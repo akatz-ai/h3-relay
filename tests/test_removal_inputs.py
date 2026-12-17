@@ -22,7 +22,8 @@ class PreparedMaskTests(unittest.TestCase):
         (self.directory / "sam.safetensors").write_bytes(b"model first")
         self.patch = patch.dict(sys.modules, {PACKAGE: package, "folder_paths": SimpleNamespace(
             get_output_directory=lambda: self.temp.name,
-            get_annotated_filepath=lambda name: str(self.directory / name),
+            annotated_filepath=lambda name: (name, None),
+            get_input_directory=lambda: self.temp.name,
             get_full_path=lambda category, name: str(self.directory / name))})
         self.patch.start()
         self.cache = __import__(PACKAGE + ".removal_inputs", fromlist=["removal_inputs"])

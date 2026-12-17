@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import torch
@@ -51,21 +52,21 @@ class VideoPrepTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             LabsH3TrimOutput().trim(images, 24)
 
-    def prepare_fixture(self, seconds, requested, audio):
+    def prepare_fixture(self, seconds, requested, audio, node=None, rate=24):
         # Missing FFmpeg is a real packaging/test failure, not a skipped contract.
         self.assertIsNotNone(shutil.which('ffmpeg'))
         self.assertIsNotNone(shutil.which('ffprobe'))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'source.mkv'
             cmd = ['ffmpeg', '-v', 'error', '-nostdin', '-y', '-f', 'lavfi',
-                   '-i', 'testsrc2=size=96x160:rate=24']
+                   '-i', f'testsrc2=size=96x160:rate={rate}']
             if audio:
                 cmd += ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=24000']
             cmd += ['-t', str(seconds), '-c:v', 'ffv1', '-threads', '1']
             if audio:
                 cmd += ['-c:a', 'pcm_s16le']
             subprocess.run(cmd + [str(path)], check=True, capture_output=True, timeout=30)
-            return LabsH3PrepareVideo().prepare(VideoFromFile(str(path)), '480', requested)
+            return (node or LabsH3PrepareVideo()).prepare(VideoFromFile(str(path)), '480', requested)
 
     def test_full_clip_audio_and_padding(self):
         frames, audio, w, h, length, count, fps, summary, preview = self.prepare_fixture(1, 0, True)
@@ -89,3 +90,27 @@ class VideoPrepTests(unittest.TestCase):
         self.assertIsNone(audio)
         self.assertEqual(preview.get_components().images.shape[0], 12)
         self.assertIn('Source ends earlier', summary)
+
+    def test_portable_source_without_executables(self):
+        node = NODE_CLASS_MAPPINGS["H3RelayPrepareSource"]()
+        with patch("h3_relay.source_media.find_media_tool", return_value=None):
+            frames, audio, w, h, length, count, fps, _, preview = self.prepare_fixture(
+                1, .5, True, node, rate=30)
+            self.assertEqual((w, h, length, count, fps), (96, 160, 22, 12, 24))
+            self.assertEqual(preview.get_components().images.shape[0], 12)
+            self.assertTrue(torch.equal(frames[11], frames[-1]))
+            self.assertEqual(audio["waveform"].shape[-1], 12000)
+            self.assertGreater(audio["waveform"].abs().max().item(), .05)
+            silent = self.prepare_fixture(.5, 0, False, node)
+            self.assertEqual(silent[5], 12)
+            self.assertEqual(silent[1]["waveform"].shape, (1, 2, 24000))
+
+    def test_only_ffprobe_missing(self):
+        def lookup(name):
+            return None if name == "ffprobe" else shutil.which(name)
+
+        with patch("h3_relay.source_media.find_media_tool", side_effect=lookup):
+            result = self.prepare_fixture(2, 1, True)
+            self.assertEqual(result[4:6], (22, 22))
+            self.assertEqual(result[1]["waveform"].shape[-1], 22000)
+            self.assertGreater(result[2] * result[3], 425000)

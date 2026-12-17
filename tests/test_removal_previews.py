@@ -1,5 +1,5 @@
 """Real preview encoding, incremental publication, and workflow isolation."""
-import importlib.util
+from module_fixture import load
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,10 +9,7 @@ from unittest.mock import patch
 import av
 import torch
 
-spec = importlib.util.spec_from_file_location(
-    "removal_previews", Path(__file__).parents[1] / "h3_relay/removal_previews.py")
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+m = load("removal_previews")
 
 
 class PreviewTests(unittest.TestCase):
