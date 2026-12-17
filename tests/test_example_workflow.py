@@ -2,6 +2,7 @@ import json
 import importlib.util
 import hashlib
 import pathlib
+import runpy
 import unittest
 
 
@@ -30,6 +31,21 @@ def benchmark_module():
     assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
+
+
+class CharacterSwapWorkflowTest(unittest.TestCase):
+    def test_public_lora_filename_in_recipe_and_saved_workflows(self):
+        expected = "h3_character_swap_v1.5.safetensors"
+        recipes = runpy.run_path(str(ROOT / "h3_relay" / "workflows.py"))
+        toolkit = ROOT / "example_workflows" / "toolkit"
+        api = json.loads((toolkit / "H3-Character-Swap.api.json").read_text(encoding="utf-8"))
+        canvas = json.loads((toolkit / "H3-Character-Swap.json").read_text(encoding="utf-8"))
+        adapter = next(node for node in canvas["nodes"] if node["id"] == "adapter")
+
+        self.assertEqual(recipes["character_swap_graph"]()["adapter"]["inputs"]["lora_name"], expected)
+        self.assertEqual(api["adapter"]["inputs"]["lora_name"], expected)
+        self.assertEqual(adapter["widgets_values"][0], expected)
+        self.assertEqual(adapter["widgets_values_named"]["lora_name"], expected)
 
 
 class ExampleWorkflowTest(unittest.TestCase):

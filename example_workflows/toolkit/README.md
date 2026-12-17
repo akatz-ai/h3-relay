@@ -39,9 +39,8 @@ Both workflows need the following files, relative to ComfyUI's model directory:
 Character Swap additionally uses [FL2V Turbo 8-step](https://huggingface.co/lightx2v/Minimax-h3-Turbo)
 at `loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors` and
 [Character Swap V1.5](https://huggingface.co/akatz-ai/MiniMax-H3-Character-Swap-LoRA)
-at `loras/h3-v2-challenge-eval-20261013/v2-1000.safetensors`.
-Download `h3_character_swap_v1.5.safetensors` and save it at that graph path,
-or select its actual filename in the LoRA node. Its SHA-256 is
+at `loras/h3_character_swap_v1.5.safetensors`.
+Its SHA-256 is
 `8f2c3c3eba161df8d0c6099598b4730f641f5ce01e04cd16d2427cff8a35218f`.
 V1 remains selectable as an alternative; it is not the default.
 

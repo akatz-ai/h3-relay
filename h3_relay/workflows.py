@@ -24,7 +24,7 @@ def models(removal=False):
         graph["turbo"] = node("LoraLoaderModelOnly", model=["attention", 0],
             lora_name="minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors", strength_model=1.)
     graph["adapter"] = node("LoraLoaderModelOnly", model=["attention" if removal else "turbo", 0],
-        lora_name="H3-Person-Remover-V1.safetensors" if removal else "h3-v2-challenge-eval-20261013/v2-1000.safetensors",
+        lora_name="H3-Person-Remover-V1.safetensors" if removal else "h3_character_swap_v1.5.safetensors",
         strength_model=1.)
     return graph
 
