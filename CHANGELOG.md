@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.3
+
+- Prepare source clips with ComfyUI’s PyAV when Manager has installed the
+  node files but FFprobe or FFmpeg is missing. No runtime downloads are needed.
+- Document the reported H3 layout conflict and how to isolate it.
+
 ## 2.0.2
 
 Windows x64 Manager installs include FFmpeg and FFprobe for Relay video preparation and export.
