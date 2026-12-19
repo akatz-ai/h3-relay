@@ -4,7 +4,6 @@ import hashlib
 import importlib.metadata
 import json
 import math
-import os
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
@@ -60,9 +59,6 @@ def _package_version() -> str:
 
 
 def _source_revision() -> tuple[str | None, str]:
-    value = os.environ.get("SPECTRUM_H3_SOURCE_REVISION")
-    if value:
-        return value, "SPECTRUM_H3_SOURCE_REVISION"
     return None, "unavailable_without_external_annotation"
 
 

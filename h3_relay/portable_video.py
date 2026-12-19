@@ -1,4 +1,4 @@
-"""Prepare source clips with ComfyUI's PyAV when CLI binaries are unavailable."""
+"""In-process media conversion for H3 Relay using ComfyUI’s PyAV."""
 from itertools import chain
 import math
 
@@ -41,7 +41,7 @@ def _video_graph(av, video, rotation, aspect, width, height, fps, source_exact):
 
 
 def prepare_portable(source, output, *, canvas, fps, frame_limit, source_exact):
-    """Stream to the same lossless intermediate used by the CLI path."""
+    """Stream video and PCM audio into a lossless Matroska intermediate."""
     import av
 
     display_w, display_h, rotation = _probe(av, source)
@@ -93,3 +93,60 @@ def prepare_portable(source, output, *, canvas, fps, frame_limit, source_exact):
         if sound is not None:
             dst.mux(sound.encode())
     return width, height
+
+
+def write_history(path, frames, width, height):
+    """Save the 16-bit RGB continuation master without replacing an existing file."""
+    import av
+
+    sink = path.open("xb")
+    try:
+        with sink, av.open(sink, "w", format="matroska") as output:
+            stream = output.add_stream("ffv1", rate=24)
+            stream.width, stream.height = width, height
+            stream.pix_fmt = "gbrp16le"
+            stream.options = {"level": "3"}
+            for pixels in frames:
+                output.mux(stream.encode(av.VideoFrame.from_ndarray(pixels, format="rgb48le")))
+            output.mux(stream.encode())
+            if not sink.tell():
+                raise ValueError("History requires at least one frame.")
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def read_generated_wav(path):
+    """Read the signed 16-bit PCM sidecar produced by the chain checkpoint."""
+    import wave
+    import numpy as np
+
+    with wave.open(str(path), "rb") as src:
+        if src.getsampwidth() != 2:
+            raise ValueError("Expected 16-bit generated audio.")
+        pcm = np.frombuffer(src.readframes(src.getnframes()), dtype="<i2")
+        return pcm.reshape(-1, src.getnchannels()).T.astype(np.float32) / 32768, src.getframerate()
+
+
+def transcode_video(source, destination, crf):
+    """Re-encode H.264 at the selected quality and copy embedded audio and tags."""
+    import av
+
+    options = {"movflags": "use_metadata_tags+faststart"}
+    with av.open(source) as src, av.open(destination, "w", options=options) as dst:
+        dst.metadata.update(src.metadata)
+        video = src.streams.video[0]
+        picture = dst.add_stream("libx264", rate=video.average_rate or video.guessed_rate)
+        picture.width, picture.height = video.width, video.height
+        picture.pix_fmt = "yuv420p"
+        picture.options = {"crf": str(crf), "preset": "medium"}
+        audio = {s.index: dst.add_stream_from_template(s) for s in src.streams.audio}
+        for packet in src.demux(video, *src.streams.audio):
+            if packet.stream.index == video.index:
+                for frame in packet.decode():
+                    frame.pict_type = 0
+                    dst.mux(picture.encode(frame))
+            elif packet.dts is not None:
+                packet.stream = audio[packet.stream.index]
+                dst.mux(packet)
+        dst.mux(picture.encode())

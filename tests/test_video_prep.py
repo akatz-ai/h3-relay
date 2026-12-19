@@ -3,7 +3,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 from pathlib import Path
 
 import torch
@@ -93,24 +92,19 @@ class VideoPrepTests(unittest.TestCase):
 
     def test_portable_source_without_executables(self):
         node = NODE_CLASS_MAPPINGS["H3RelayPrepareSource"]()
-        with patch("h3_relay.source_media.find_media_tool", return_value=None):
-            frames, audio, w, h, length, count, fps, _, preview = self.prepare_fixture(
-                1, .5, True, node, rate=30)
-            self.assertEqual((w, h, length, count, fps), (96, 160, 22, 12, 24))
-            self.assertEqual(preview.get_components().images.shape[0], 12)
-            self.assertTrue(torch.equal(frames[11], frames[-1]))
-            self.assertEqual(audio["waveform"].shape[-1], 12000)
-            self.assertGreater(audio["waveform"].abs().max().item(), .05)
-            silent = self.prepare_fixture(.5, 0, False, node)
-            self.assertEqual(silent[5], 12)
-            self.assertEqual(silent[1]["waveform"].shape, (1, 2, 24000))
+        frames, audio, w, h, length, count, fps, _, preview = self.prepare_fixture(
+            1, .5, True, node, rate=30)
+        self.assertEqual((w, h, length, count, fps), (96, 160, 22, 12, 24))
+        self.assertEqual(preview.get_components().images.shape[0], 12)
+        self.assertTrue(torch.equal(frames[11], frames[-1]))
+        self.assertEqual(audio["waveform"].shape[-1], 12000)
+        self.assertGreater(audio["waveform"].abs().max().item(), .05)
+        silent = self.prepare_fixture(.5, 0, False, node)
+        self.assertEqual(silent[5], 12)
+        self.assertEqual(silent[1]["waveform"].shape, (1, 2, 24000))
 
-    def test_only_ffprobe_missing(self):
-        def lookup(name):
-            return None if name == "ffprobe" else shutil.which(name)
-
-        with patch("h3_relay.source_media.find_media_tool", side_effect=lookup):
-            result = self.prepare_fixture(2, 1, True)
-            self.assertEqual(result[4:6], (22, 22))
-            self.assertEqual(result[1]["waveform"].shape[-1], 22000)
-            self.assertGreater(result[2] * result[3], 425000)
+    def test_legacy_audio_matches_trimmed_video(self):
+        result = self.prepare_fixture(2, 1, True)
+        self.assertEqual(result[4:6], (22, 22))
+        self.assertEqual(result[1]["waveform"].shape[-1], 22000)
+        self.assertGreater(result[2] * result[3], 425000)

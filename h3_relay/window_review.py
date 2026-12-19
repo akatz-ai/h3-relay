@@ -8,6 +8,7 @@ from pathlib import Path
 from . import removal_cache, removal_previews, removal_inputs
 from .local_paths import annotated_media
 from .toolkit import H3RelayAppendWindow
+from .review_revision import REVIEW_IMPLEMENTATION
 
 
 def graph_identity(graph):
@@ -86,8 +87,7 @@ class H3RelayReviewWindows:
             removal_inputs.save(scope, prepared_key, source[0])
         identity = {"version": 2, "source": removal_cache.tensor_hash(source[0]),
                     "anchor": removal_cache.tensor_hash(anchor[0]), "windows": windows,
-                    "implementation": hashlib.sha256(Path(__file__).read_bytes() +
-                        Path(__file__).with_name("toolkit.py").read_bytes()).hexdigest(),
+                    "implementation": REVIEW_IMPLEMENTATION,
                     "graph": graph_identity(graph)}
         config = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         controls, reset = removal_cache.controls_for_configuration(window_controls[0], scope, config)

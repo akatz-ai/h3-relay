@@ -8,14 +8,12 @@ import os
 import random
 import shutil
 import statistics
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
-from ...media_tools import find_media_tool
 import torch
 import torch.nn.functional as F
 
@@ -926,20 +924,9 @@ def inspect_optional_backends() -> dict[str, Any]:
         lpips_installed = importlib.util.find_spec("lpips") is not None
     except (ImportError, ValueError):
         lpips_installed = False
-    ffmpeg = find_media_tool("ffmpeg")
-    libvmaf_available = False
-    if ffmpeg is not None:
-        try:
-            result = subprocess.run(
-                [ffmpeg, "-hide_banner", "-filters"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            libvmaf_available = result.returncode == 0 and "libvmaf" in result.stdout
-        except (OSError, subprocess.SubprocessError):
-            libvmaf_available = False
+    # Report the filters in the FFmpeg libraries actually used by Relay.
+    import av
+    libvmaf_available = "libvmaf" in av.filter.filters_available
     visqol = shutil.which("visqol")
     return {
         "lpips": {
@@ -951,7 +938,7 @@ def inspect_optional_backends() -> dict[str, Any]:
             ),
         },
         "vmaf": {
-            "ffmpeg_detected": ffmpeg is not None,
+            "ffmpeg_detected": bool(av.library_versions.get("libavfilter")),
             "libvmaf_filter_detected": libvmaf_available,
             "executed": False,
             "reason": "VMAF is an optional encoded/raw-video forensic backend and is not applied to in-memory decoded tensors.",

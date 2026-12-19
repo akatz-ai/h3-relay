@@ -2,6 +2,12 @@
 
 ## 2.0.4
 
+- Process media in ComfyUI with PyAV, including source clips, 16-bit history,
+  audio previews, interpolation and final assembly. Remove the Windows binary
+  dependency and external FFmpeg and FFprobe commands.
+- Check review cache compatibility at build time and remove environment-based
+  calibration labels from the vendored Spectrum helpers.
+
 - Use the published `h3_character_swap_v1.5.safetensors` filename in the Character Swap
   canvas, API workflow and graph recipe. Save it directly in `ComfyUI/models/loras/`.
 

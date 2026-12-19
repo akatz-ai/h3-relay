@@ -5,13 +5,12 @@ the app's 16-bit RGB history master and reviewed NPZ history input contract.
 """
 from pathlib import Path
 import hashlib
-import subprocess
 
 import numpy as np
 import torch
 
 from .local_paths import child_path, staged_npz
-from .media_tools import require_media_tool
+from .portable_video import write_history
 from .planning import HISTORY
 
 
@@ -61,18 +60,9 @@ class H3RelaySaveHistory:
         if path.suffix.lower() != ".mkv":
             raise ValueError("History destination must be an MKV file")
         path.parent.mkdir(parents=True, exist_ok=True)
-        command = [require_media_tool("ffmpeg"), "-v", "error", "-nostdin", "-n", "-f", "rawvideo", "-pix_fmt", "rgb48le",
-            "-s", f"{frames.shape[2]}x{frames.shape[1]}", "-r", "24", "-i", "pipe:0",
-            "-an", "-c:v", "ffv1", "-level", "3", "-pix_fmt", "gbrp16le", str(path)]
-        process = subprocess.Popen(command, stdin=subprocess.PIPE)
-        try:
-            for frame in frames:
-                pixels = frame.float().clamp(0, 1).mul(65535).round().cpu().numpy().astype("<u2")
-                process.stdin.write(pixels.tobytes())
-        finally:
-            process.stdin.close()
-            if process.wait() != 0:
-                raise RuntimeError("Continuation master encoding failed")
+        pixels = (frame.float().clamp(0, 1).mul(65535).round().cpu().numpy().astype("<u2")
+                  for frame in frames)
+        write_history(path, pixels, frames.shape[2], frames.shape[1])
         descriptor = {"filename": path.name, "subfolder": subfolder, "type": "output",
             "pixel_format": "rgb48le", "frames": len(frames), "fps": 24,
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

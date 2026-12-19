@@ -278,11 +278,10 @@ explicitly instead of silently generating with dense attention.
 ## Installation
 
 In ComfyUI Manager, search for **H3 Relay**, install the node pack, and restart
-ComfyUI. On Windows x64, Manager requests FFmpeg and FFprobe at restart.
-If either executable is missing, **H3 · Prepare Source** and **H3 Prepare
-Video** use ComfyUI’s built-in PyAV automatically. No PATH changes or separate
-FFmpeg installation are needed for these nodes. If an older build still says
-“could not find ffprobe”, update H3 Relay to 2.0.3 or newer and restart ComfyUI.
+ComfyUI. Relay 2.0.4 uses ComfyUI’s PyAV for source preparation, previews,
+assembly and 16-bit history export. No FFmpeg or FFprobe executables or PATH
+changes are required. If you see “could not find ffprobe”, update Relay and
+restart ComfyUI.
 
 For a manual installation:
 
@@ -305,9 +304,6 @@ Install the separately licensed model files described in `MODELS.md` and restart
   **H3 Ultimate 2× Enhance**; neither is required by other Relay nodes
 - LTX 2.5 model, VAE, distilled LoRA, pixel-spatial upscaler and text encoder
 - A ComfyUI-compatible frame-interpolation checkpoint for interpolation
-- FFmpeg for specialized exports such as the 16-bit continuation master
-  (Manager dependency on Windows x64, on PATH elsewhere). Source preparation
-  can use PyAV instead of the FFmpeg and FFprobe executables.
 
 Person Remover has a separate model list and needs newer native H3/SAM3 nodes;
 see [its requirements](docs/person-remover-v1.md#requirements-and-limits).
@@ -507,7 +503,7 @@ Update H3 Relay to current `main`, restart ComfyUI, then refresh the browser.
 The separate `labs-video-prep` package is no longer required; if installed, remove
 that duplicate package so ComfyUI does not select its older implementation.
 
-The preparation node uses ComfyUI's VIDEO API with FFmpeg and FFprobe or PyAV.
+The preparation node uses ComfyUI's VIDEO API with PyAV.
 It runs on CPU, normalizes to 24 fps, preserves aspect ratio with a small
 center crop to a 32-pixel grid, and uses pixel budgets of 500,000 (`480`) or
 1,000,000 (`768`). Duration `0` keeps the full clip; positive values select the
