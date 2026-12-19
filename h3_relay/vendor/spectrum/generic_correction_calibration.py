@@ -5,7 +5,6 @@ import importlib.metadata
 import json
 import logging
 import math
-import os
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -41,9 +40,6 @@ def package_version() -> str:
 
 
 def source_revision() -> tuple[str | None, str]:
-    value = os.environ.get("SPECTRUM_H3_SOURCE_REVISION")
-    if value:
-        return value, "SPECTRUM_H3_SOURCE_REVISION"
     return None, "unavailable_without_external_annotation"
 
 

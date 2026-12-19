@@ -17,7 +17,7 @@ from comfy_api.latest import InputImpl, io
 from comfy_execution.graph_utils import GraphBuilder
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 
-from .media_tools import find_media_tool
+from .portable_video import transcode_video, read_generated_wav
 from .local_paths import child_path
 from . import cache as relay_cache
 from .fast_h3_vsa import apply_fast_h3_vsa
@@ -720,22 +720,11 @@ def _transcode_video(source: str, destination: str, output_crf: int) -> None:
     output_crf = int(output_crf)
     if output_crf < 0 or output_crf > 51:
         raise ValueError("H3 Relay output_crf must be between 0 and 51.")
-    ffmpeg = find_media_tool("ffmpeg")
-    if ffmpeg is None:
-        raise RuntimeError("H3 Relay cached video encoding requires ffmpeg.")
     os.makedirs(os.path.dirname(destination), exist_ok=True)
     temporary = "%s.%s.tmp.mp4" % (destination, uuid.uuid4().hex)
     context._safe_unlink(temporary)
     try:
-        context._run_ffmpeg([
-            ffmpeg, "-y", "-i", source,
-            "-map", "0:v:0", "-map", "0:a?",
-            "-c:v", "libx264", "-crf", str(output_crf),
-            "-preset", "medium", "-c:a", "copy",
-            "-map_metadata", "0",
-            "-movflags", "use_metadata_tags+faststart",
-            temporary,
-        ])
+        transcode_video(source, temporary, output_crf)
         os.replace(temporary, destination)
     finally:
         context._safe_unlink(temporary)
@@ -787,44 +776,20 @@ def _raw_preview_with_audio(sequence: dict[str, Any], output_crf: int = 18):
     preview = paths["segment"]
     os.makedirs(os.path.dirname(preview), exist_ok=True)
     if not _has_audio_stream(preview):
-        ffmpeg = find_media_tool("ffmpeg")
-        if ffmpeg is None:
-            raise RuntimeError("H3 Relay raw audio preview requires ffmpeg.")
         temporary = "%s.%s.tmp.mp4" % (preview, uuid.uuid4().hex)
-        context._safe_unlink(temporary)
+        picture = temporary + ".picture.mp4"
         try:
-            video_codec = ["-c:v", "copy"]
             if output_crf != 18:
-                video_codec = [
-                    "-c:v", "libx264", "-crf", str(output_crf),
-                    "-preset", "medium",
-                ]
-            context._run_ffmpeg([
-                ffmpeg,
-                "-y",
-                "-i",
-                source,
-                "-i",
-                audio,
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                *video_codec,
-                "-c:a",
-                "aac",
-                "-b:a",
-                "256k",
-                "-t",
-                "%.9f" % (int(record["enhanced_frames"]) / float(FPS)),
-                "-map_metadata",
-                "0",
-                "-movflags",
-                "use_metadata_tags+faststart",
-                temporary,
-            ])
+                transcode_video(source, picture, output_crf)
+                source = picture
+            pcm, rate = read_generated_wav(audio)
+            soundtrack = {"waveform": context.torch.from_numpy(pcm).unsqueeze(0),
+                          "sample_rate": rate}
+            context._pyav_mux_audio(source, soundtrack, temporary, 256,
+                                    int(record["enhanced_frames"]))
             os.replace(temporary, preview)
         finally:
+            context._safe_unlink(picture)
             context._safe_unlink(temporary)
 
     record["enhanced_segment"] = context._relative_output_path(preview)
@@ -3197,26 +3162,12 @@ def _mux_interpolation_audio(
     silent_path: str, final_path: str, audio: dict[str, Any],
     delivered_frames: int, fps: int,
 ) -> None:
-    ffmpeg = find_media_tool("ffmpeg")
-    if ffmpeg is None:
-        raise RuntimeError("Chunked interpolation audio muxing requires ffmpeg.")
-    wav = "%s.%s.audio.wav" % (final_path, uuid.uuid4().hex)
     temporary = "%s.%s.final.mp4" % (final_path, uuid.uuid4().hex)
-    context._safe_unlink(wav)
-    context._safe_unlink(temporary)
     try:
-        context._write_wav(audio, wav)
-        context._run_ffmpeg([
-            ffmpeg, "-y", "-i", silent_path, "-i", wav,
-            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-            "-c:a", "aac", "-b:a", "256k",
-            "-t", "%.9f" % (int(delivered_frames) / float(fps)),
-            "-map_metadata", "0", "-movflags", "use_metadata_tags+faststart",
-            temporary,
-        ])
+        context._pyav_mux_audio(silent_path, audio, temporary, 256,
+                                int(delivered_frames), int(fps))
         os.replace(temporary, final_path)
     finally:
-        context._safe_unlink(wav)
         context._safe_unlink(temporary)
         context._safe_unlink(silent_path)
 

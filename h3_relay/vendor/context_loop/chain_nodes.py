@@ -13,7 +13,6 @@ typed MiniMax chain state rather than arbitrary carry sockets.
 
 from __future__ import annotations
 
-from ...media_tools import find_media_tool
 import asyncio
 import hashlib
 import json
@@ -22,7 +21,6 @@ import math
 import os
 import re
 import secrets
-import subprocess
 import time
 import uuid
 import wave
@@ -4826,29 +4824,11 @@ def _review_video(plan: dict[str, Any], segment: dict[str, Any],
     review_path = os.path.join(review_dir, name)
 
     if not os.path.isfile(review_path):
-        ffmpeg = find_media_tool("ffmpeg")
-        transaction = uuid.uuid4().hex
-        wav_tmp = os.path.join(review_dir, ".review.%s.wav" % transaction)
-        video_tmp = os.path.join(review_dir, ".review.%s.mp4" % transaction)
+        video_tmp = os.path.join(review_dir, ".review.%s.mp4" % uuid.uuid4().hex)
         try:
-            if ffmpeg:
-                _write_wav(audio_value, wav_tmp)
-                _run_ffmpeg([
-                    ffmpeg, "-y", "-i", source, "-i", wav_tmp,
-                    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-                    "-c:a", "aac", "-b:a", "192k",
-                    "-t", "%.9f" % (expected_frames / float(FPS)),
-                    "-movflags", "+faststart", video_tmp,
-                ], timeout_seconds=60.0)
-            else:
-                _LOG.warning(
-                    "H3 Chain ffmpeg executable not found; preparing review "
-                    "audio with the built-in PyAV fallback")
-                _pyav_mux_audio(
-                    source, audio_value, video_tmp, 192, expected_frames)
+            _pyav_mux_audio(source, audio_value, video_tmp, 192, expected_frames)
             os.replace(video_tmp, review_path)
         finally:
-            _safe_unlink(wav_tmp)
             _safe_unlink(video_tmp)
 
         prefix = "clip_%04d." % index
@@ -5066,12 +5046,8 @@ class MiniMaxH3ChainReview:
             PromptServer.instance.client_id)
 
         if audio is not None:
-            # Keep tensor-to-WAV conversion on Comfy's execution thread. Some
-            # PyTorch builds can deadlock when their CPU tensor pools are first
-            # entered from asyncio.to_thread. The token is already public, and
-            # The external ffmpeg path is time-bounded, and either media backend
-            # can fail into a silent review instead of an unresolvable workflow
-            # hang.
+            # Keep tensor conversion on Comfy's execution thread to avoid
+            # initializing PyTorch CPU pools from an asyncio worker.
             try:
                 video, has_audio, warning = _review_video(plan, segment, audio)
             except Exception as exc:
@@ -5684,25 +5660,6 @@ def _validate_manifest(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return segments
 
 
-def _run_ffmpeg(command: list[str], timeout_seconds: float | None = None) -> None:
-    try:
-        # ffmpeg writes UTF-8. text=True alone decodes with the locale's
-        # preferred encoding, which on a non-UTF-8 Windows console (cp932,
-        # cp1251, ...) raises UnicodeDecodeError inside subprocess's reader
-        # threads. Those threads die, result.stderr comes back truncated or
-        # empty, and a genuine ffmpeg failure below reports no reason at all.
-        # Decode as UTF-8 and never let diagnostics be the thing that fails.
-        result = subprocess.run(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout_seconds)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(
-            "ffmpeg timed out after %.1f seconds" % float(timeout_seconds)) from exc
-    if result.returncode:
-        tail = "\n".join(result.stderr.splitlines()[-20:])
-        raise RuntimeError("ffmpeg failed (%d):\n%s" % (result.returncode, tail))
-
-
 def _pyav_video_signature(stream: Any) -> tuple[Any, ...]:
     codec = stream.codec_context
     return (
@@ -5731,11 +5688,10 @@ def _pyav_shift_packet(packet: Any, stream: Any,
 
 
 def _pyav_concat_video(segment_paths: list[str], delivered_frames: list[int],
-                        path: str, metadata: dict[str, Any]) -> None:
-    """Stream-copy compatible H.264 segments without an ffmpeg executable."""
+                        path: str, metadata: dict[str, Any], fps: int = FPS) -> None:
+    """Stream-copy compatible H.264 segments on the delivered timeline."""
     if av is None:
-        raise RuntimeError(
-            "H3 Chain Assemble found neither an ffmpeg executable nor PyAV.")
+        raise RuntimeError("H3 Chain Assemble requires PyAV.")
     if len(segment_paths) != len(delivered_frames) or not segment_paths:
         raise ValueError("PyAV H3 assembly requires one duration per segment.")
 
@@ -5770,7 +5726,7 @@ def _pyav_concat_video(segment_paths: list[str], delivered_frames: list[int],
                         "the first clip uses %r." %
                         (index, signature, expected_signature))
 
-                offset = Fraction(frame_offset, FPS)
+                offset = Fraction(frame_offset, fps)
                 for packet in current.demux(input_stream):
                     if packet.dts is None:
                         continue
@@ -5857,53 +5813,6 @@ def _blend_video_records(
     return records if any(int(item["blend_frames"]) for item in records) else []
 
 
-def _ffmpeg_blend_video(
-    ffmpeg: str,
-    records: list[dict[str, Any]],
-    path: str,
-    metadata_path: str,
-    total_frames: int,
-    crf: int,
-) -> None:
-    """Cumulatively xfade overlap-bearing segments without changing duration."""
-    command = [ffmpeg, "-y"]
-    for record in records:
-        command.extend(["-i", record["path"]])
-    command.extend(["-f", "ffmetadata", "-i", metadata_path])
-
-    filters = []
-    for index in range(len(records)):
-        filters.append(
-            "[%d:v]fps=%d,settb=AVTB,setpts=N/(%d*TB)[v%d]" %
-            (index, FPS, FPS, index))
-    previous = "v0"
-    cumulative = int(records[0]["delivered_frames"])
-    for index, record in enumerate(records[1:], start=1):
-        blend = int(record["blend_frames"])
-        if blend < 1:
-            raise ValueError(
-                "H3 cumulative blend input %d has no retained overlap." % index)
-        output = "blend%d" % index
-        filters.append(
-            "[%s][v%d]xfade=transition=fade:duration=%.9f:offset=%.9f[%s]" %
-            (previous, index, blend / float(FPS),
-             (cumulative - blend) / float(FPS), output))
-        previous = output
-        cumulative += int(record["delivered_frames"])
-    filters.append(
-        "[%s]fps=%d,trim=end_frame=%d,setpts=N/(%d*TB),format=yuv420p[outv]" %
-        (previous, FPS, int(total_frames), FPS))
-    command.extend([
-        "-filter_complex", ";".join(filters),
-        "-map", "[outv]", "-map_metadata", str(len(records)), "-an",
-        "-c:v", "libx264", "-preset", "medium", "-crf", str(int(crf)),
-        "-pix_fmt", "yuv420p", "-r", str(FPS),
-        "-frames:v", str(int(total_frames)),
-        "-movflags", "use_metadata_tags+faststart", path,
-    ])
-    _run_ffmpeg(command)
-
-
 def _decode_rgb_frames(path: str):
     with av.open(path, mode="r") as container:
         streams = list(container.streams.video)
@@ -5922,7 +5831,7 @@ def _pyav_blend_video(
     total_frames: int,
     crf: int,
 ) -> None:
-    """Streaming PyAV fallback; memory use is bounded by the blend window."""
+    """Streaming PyAV blend; memory use is bounded by the blend window."""
     if av is None or np is None:
         raise RuntimeError("PyAV cumulative blending requires PyAV and NumPy.")
     if not records:
@@ -6024,7 +5933,7 @@ def _pyav_blend_video(
 
 
 def _pyav_mux_audio(video_path: str, audio: dict[str, Any], path: str,
-                     bitrate_kbps: int, total_frames: int) -> None:
+                     bitrate_kbps: int, total_frames: int, fps: int = FPS) -> None:
     """Stream-copy joined video and encode frame-locked AAC through PyAV."""
     if av is None or torch is None:
         raise RuntimeError("PyAV H3 audio muxing requires PyAV and torch.")
@@ -6041,13 +5950,9 @@ def _pyav_mux_audio(video_path: str, audio: dict[str, Any], path: str,
         raise ValueError(
             "PyAV H3 assembly supports mono or stereo audio; got %d channels."
             % channels)
-    required_samples = int(round(
-        int(total_frames) / float(FPS) * sample_rate))
-    if int(waveform.shape[-1]) < required_samples:
-        raise ValueError(
-            "PyAV H3 assembly audio contains %d samples; %d are required."
-            % (int(waveform.shape[-1]), required_samples))
-    waveform = (torch.clamp(waveform[..., :required_samples], -1.0, 1.0)
+    required_samples = round(total_frames * sample_rate / fps)
+    waveform = _fit_pyav_audio_samples(waveform, required_samples)
+    waveform = (torch.clamp(waveform, -1.0, 1.0)
                 .to(device="cpu", dtype=torch.float32).contiguous().numpy())
     layout = "mono" if channels == 1 else "stereo"
 
@@ -6080,7 +5985,7 @@ def _pyav_mux_audio(video_path: str, audio: dict[str, Any], path: str,
         for start in range(0, required_samples, chunk_size):
             stop = min(required_samples, start + chunk_size)
             frame = av.AudioFrame.from_ndarray(
-                waveform[:, start:stop], format="fltp", layout=layout)
+                np.ascontiguousarray(waveform[:, start:stop]), format="fltp", layout=layout)
             frame.sample_rate = sample_rate
             frame.pts = start
             frame.time_base = Fraction(1, sample_rate)
@@ -6100,19 +6005,6 @@ def _pyav_mux_audio(video_path: str, audio: dict[str, Any], path: str,
             source.close()
         _safe_unlink(path)
         raise
-
-
-def _write_ffmetadata(path: str, metadata: dict[str, Any]) -> None:
-    def escape(value: Any) -> str:
-        text = str(value).replace("\\", "\\\\")
-        for character in ("=", ";", "#"):
-            text = text.replace(character, "\\" + character)
-        return text.replace("\n", "\\\n")
-
-    lines = [";FFMETADATA1"]
-    lines.extend("%s=%s" % (escape(key), escape(value))
-                 for key, value in metadata.items() if value is not None)
-    _atomic_text(path, "\n".join(lines) + "\n")
 
 
 def _manifest_media_metadata(manifest: dict[str, Any]) -> dict[str, str]:
@@ -6520,11 +6412,8 @@ class MiniMaxH3ChainAssemble:
         generated_sidecar_path = (
             os.path.splitext(final_path)[0] + ".generated.wav"
             if generated_sidecar_audio is not None else None)
-        concat_path = _run_file(final_dir, ".concat.txt")
         video_tmp = _run_file(final_dir, ".video.tmp.mp4")
         final_tmp = _run_file(final_dir, ".final.tmp.mp4")
-        wav_tmp = _run_file(final_dir, ".audio.tmp.wav")
-        metadata_tmp = _run_file(final_dir, ".metadata.tmp.txt")
 
         segment_paths = []
         delivered_frames = []
@@ -6539,84 +6428,20 @@ class MiniMaxH3ChainAssemble:
             delivered_frames.append(int(item["delivered_frames"]))
         blend_records = _blend_video_records(manifest, segments, prelude)
         blend_enabled = bool(blend_records)
-        ffmpeg = find_media_tool("ffmpeg")
-        if not ffmpeg and av is None:
-            raise RuntimeError(
-                "H3 Chain Assemble found neither an ffmpeg executable nor "
-                "PyAV. Install ffmpeg or restore ComfyUI's av package.")
-
-        for temporary in (video_tmp, final_tmp, wav_tmp, metadata_tmp):
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-        backend = "ffmpeg"
+        for temporary in (video_tmp, final_tmp):
+            _safe_unlink(temporary)
+        backend = "PyAV cumulative linear blend" if blend_enabled else "PyAV"
         try:
             media_metadata = _manifest_media_metadata(manifest)
             if blend_enabled:
-                _write_ffmetadata(metadata_tmp, media_metadata)
-                if ffmpeg:
-                    try:
-                        _ffmpeg_blend_video(
-                            ffmpeg, blend_records, video_tmp, metadata_tmp,
-                            total_output_frames,
-                            int(manifest["compatibility"].get(
-                                "segment_crf", 18)))
-                        backend = "ffmpeg cumulative linear blend"
-                    except Exception as exc:
-                        if av is None:
-                            raise
-                        backend = "PyAV cumulative linear blend fallback"
-                        _LOG.warning(
-                            "H3 Chain ffmpeg blending failed; retrying with "
-                            "the built-in PyAV fallback: %s", exc)
-                        _safe_unlink(video_tmp)
-                        _pyav_blend_video(
-                            blend_records, video_tmp, media_metadata,
-                            total_output_frames,
-                            int(manifest["compatibility"].get(
-                                "segment_crf", 18)))
-                else:
-                    backend = "PyAV cumulative linear blend fallback"
-                    _LOG.warning(
-                        "H3 Chain ffmpeg executable not found; blending with "
-                        "the built-in PyAV fallback")
-                    _pyav_blend_video(
-                        blend_records, video_tmp, media_metadata,
-                        total_output_frames,
-                        int(manifest["compatibility"].get(
-                            "segment_crf", 18)))
-            elif ffmpeg:
-                with open(concat_path, "w", encoding="utf-8") as handle:
-                    for path in segment_paths:
-                        escaped = path.replace("\\", "\\\\").replace(
-                            "'", "'\\''")
-                        handle.write("file '%s'\n" % escaped)
-                _write_ffmetadata(metadata_tmp, media_metadata)
-                _run_ffmpeg([
-                    ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i",
-                    concat_path, "-f", "ffmetadata", "-i", metadata_tmp,
-                    "-map", "0:v:0", "-map_metadata", "1", "-c", "copy",
-                    "-movflags", "use_metadata_tags+faststart", video_tmp,
-                ])
+                _pyav_blend_video(
+                    blend_records, video_tmp, media_metadata, total_output_frames,
+                    int(manifest["compatibility"].get("segment_crf", 18)))
             else:
-                backend = "PyAV fallback"
-                _LOG.warning(
-                    "H3 Chain ffmpeg executable not found; assembling with "
-                    "the built-in PyAV stream-copy fallback")
                 _pyav_concat_video(
                     segment_paths, delivered_frames, video_tmp, media_metadata)
-
             if audio is None:
                 os.replace(video_tmp, final_tmp)
-            elif ffmpeg:
-                _write_wav(audio, wav_tmp)
-                _run_ffmpeg([
-                    ffmpeg, "-y", "-i", video_tmp, "-i", wav_tmp,
-                    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-                    "-c:a", "aac", "-b:a", "%dk" % int(audio_bitrate),
-                    "-t", "%.9f" % (total_output_frames / float(FPS)),
-                    "-map_metadata", "0",
-                    "-movflags", "use_metadata_tags+faststart", final_tmp,
-                ])
             else:
                 _pyav_mux_audio(
                     video_tmp, audio, final_tmp, int(audio_bitrate),
@@ -6625,8 +6450,7 @@ class MiniMaxH3ChainAssemble:
                 _atomic_wav(generated_sidecar_audio, generated_sidecar_path)
             os.replace(final_tmp, final_path)
         finally:
-            for temporary in (concat_path, video_tmp, final_tmp, wav_tmp,
-                              metadata_tmp):
+            for temporary in (video_tmp, final_tmp):
                 if os.path.exists(temporary):
                     os.unlink(temporary)
 
@@ -7463,33 +7287,20 @@ def _steer_enhanced_paths(run_name: str, index: int,
 def _write_steer_enhanced_segment(images: Any, audio: Any, path: str,
                                    fps: int, crf: int,
                                    metadata: dict[str, Any]) -> None:
-    ffmpeg = find_media_tool("ffmpeg")
     if audio is None:
         _write_segment_video(images, path, fps, crf, metadata=metadata)
         return
-    if ffmpeg is None:
-        raise RuntimeError(
-            "Steerable enhanced segment audio muxing requires ffmpeg.")
     stem = os.path.splitext(path)[0]
     silent = stem + ".video.tmp.mp4"
-    wav = stem + ".audio.tmp.wav"
     final = stem + ".final.tmp.mp4"
-    for temporary in (silent, wav, final):
+    for temporary in (silent, final):
         _safe_unlink(temporary)
     try:
         _write_segment_video(images, silent, fps, crf, metadata=metadata)
-        _write_wav(audio, wav)
-        _run_ffmpeg([
-            ffmpeg, "-y", "-i", silent, "-i", wav,
-            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-            "-c:a", "aac", "-b:a", "256k",
-            "-t", "%.9f" % (int(images.shape[0]) / float(fps)),
-            "-map_metadata", "0", "-movflags", "use_metadata_tags+faststart",
-            final,
-        ])
+        _pyav_mux_audio(silent, audio, final, 256, len(images), fps)
         os.replace(final, path)
     finally:
-        for temporary in (silent, wav, final):
+        for temporary in (silent, final):
             _safe_unlink(temporary)
 
 
@@ -8182,9 +7993,6 @@ class MiniMaxH3SteerAssemble:
             total_frames += int(record["enhanced_frames"])
             h3_segments.append(record["h3_segment"])
 
-        ffmpeg = find_media_tool("ffmpeg")
-        if ffmpeg is None:
-            raise RuntimeError("Steerable H3 Assemble requires ffmpeg.")
         output_fps = int(sequence.get("enhanced_fps") or STEER_ENHANCED_FPS)
         if output_fps <= 0:
             raise ValueError("Steerable H3 output frame rate must be positive.")
@@ -8199,21 +8007,11 @@ class MiniMaxH3SteerAssemble:
         final_path = _available_versioned_path(
             _run_file(final_dir, final_name + ".mp4"))
         token = uuid.uuid4().hex
-        concat = _run_file(final_dir, ".%s.concat.txt" % token)
         silent = _run_file(final_dir, ".%s.video.mp4" % token)
-        wav = _run_file(final_dir, ".%s.audio.wav" % token)
         temporary = _run_file(final_dir, ".%s.final.mp4" % token)
         try:
-            with open(concat, "w", encoding="utf-8") as handle:
-                for path in segment_paths:
-                    escaped = path.replace("\\", "\\\\").replace(
-                        "'", "'\\''")
-                    handle.write("file '%s'\n" % escaped)
-            _run_ffmpeg([
-                ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", concat,
-                "-map", "0:v:0", "-c", "copy", "-an",
-                "-movflags", "use_metadata_tags+faststart", silent,
-            ])
+            durations = [int(record["enhanced_frames"]) for record in records]
+            _pyav_concat_video(segment_paths, durations, silent, {}, output_fps)
             generated = _generated_audio({"segments": h3_segments})
             waveform, sample_rate = _validate_audio(
                 generated, "Steerable H3 assembled audio")
@@ -8227,18 +8025,11 @@ class MiniMaxH3SteerAssemble:
                 "waveform": waveform[..., :required],
                 "sample_rate": sample_rate,
             }
-            _write_wav(audio, wav)
-            _run_ffmpeg([
-                ffmpeg, "-y", "-i", silent, "-i", wav,
-                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-                "-c:a", "aac", "-b:a", "%dk" % int(audio_bitrate),
-                "-t", "%.9f" % (total_frames / float(output_fps)),
-                "-map_metadata", "0", "-movflags", "use_metadata_tags+faststart",
-                temporary,
-            ])
+            _pyav_mux_audio(silent, audio, temporary, int(audio_bitrate),
+                            total_frames, output_fps)
             os.replace(temporary, final_path)
         finally:
-            for path in (concat, silent, wav, temporary):
+            for path in (silent, temporary):
                 _safe_unlink(path)
         status = "assembled %d steerable segments, %d frames (%.3fs) -> %s" % (
             len(records), total_frames,
