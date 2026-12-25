@@ -18,12 +18,14 @@ import uuid
 from run_saved_workflow_benchmark import api_prompt_from_workflow
 
 
-def request(endpoint, path, body=None):
+def request(endpoint, path, body=None, *, token=None):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(
         endpoint + path, data=data,
         headers={"Content-Type": "application/json"},
     )
+    if token:
+        req.add_header("X-H3-Run-Token", token)
     try:
         with urllib.request.urlopen(req, timeout=30) as response:
             return json.load(response)
@@ -148,6 +150,7 @@ def main():
         "prompt": prompt, "workflow": workflow, "assemble_node_id": targets[0],
         "client_id": str(uuid.uuid4()), "memory_mode": "balanced",
     })
+    token = submitted.pop("access_token", None)
     save(root, "submission.json", submitted)
     print(json.dumps({"staged_run_id": submitted["run_id"]}), flush=True)
     previous = None
@@ -155,7 +158,7 @@ def main():
     deadline = time.monotonic() + 7200
     with (root / "events.jsonl").open("x", encoding="utf-8") as events:
         while time.monotonic() < deadline:
-            state = request(args.endpoint, "/h3_relay/staged/" + submitted["run_id"])
+            state = request(args.endpoint, "/h3_relay/staged/" + submitted["run_id"], token=token)
             signature = (state["status"], state["current_stage"], state["current_prompt_id"])
             if signature != previous:
                 events.write(json.dumps(state) + "\n")

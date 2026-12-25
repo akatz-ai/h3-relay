@@ -5,6 +5,7 @@ Detection, tracking, and ordinary mask operations remain native ComfyUI nodes.
 """
 import hashlib
 import json
+from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -64,7 +65,8 @@ class SavedPersonMask:
             n=len(images)-source_frames
             expanded=np.concatenate([expanded,np.repeat(expanded[-1:],n,0)])
             raw=np.concatenate([raw,np.repeat(raw[-1:],n,0)])
-        provenance=json.dumps({'file':str(p),'sha256':_mask_sha256(p),'source_frames':source_frames,'prepared_frames':len(images),'dimensions':[w,h],'expansion_px':expansion_px,'metric':'euclidean_outward_radius','anchor_auto_expansion':False})
+        relative = p.relative_to(Path(folder_paths.get_input_directory()).resolve())
+        provenance=json.dumps({'file':relative.as_posix(),'sha256':_mask_sha256(p),'source_frames':source_frames,'prepared_frames':len(images),'dimensions':[w,h],'expansion_px':expansion_px,'metric':'euclidean_outward_radius','anchor_auto_expansion':False})
         return(torch.from_numpy(expanded),torch.from_numpy(raw),provenance)
 
 
@@ -76,12 +78,21 @@ class SaveMaskNPZ:
     OUTPUT_NODE=True
     CATEGORY='H3 Relay/mask tools'
     def save(self,masks,filename_prefix,frames):
-        p = child_path(folder_paths.get_output_directory(), filename_prefix + ".npz")
+        root = Path(folder_paths.get_output_directory()).resolve()
+        p = child_path(root, filename_prefix + ".npz")
         if p.suffix.lower() != ".npz":
             raise ValueError("Mask destination must be an NPZ file")
-        if len(masks)<frames:raise ValueError('Insufficient mask frames')
-        p.parent.mkdir(parents=True,exist_ok=True);np.savez_compressed(p,mask=(masks[:frames].cpu().numpy()>.5))
-        return {'ui':{'mask_files':[{'path':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'frames':frames}]}}
+        if len(masks) < frames:
+            raise ValueError("Insufficient mask frames")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(p, mask=masks[:frames].cpu().numpy() > .5)
+        relative = p.relative_to(root)
+        descriptor = {
+            "filename": p.name, "subfolder": relative.parent.as_posix() if relative.parent.parts else "",
+            "type": "output", "path": relative.as_posix(),
+            "sha256": _mask_sha256(p), "frames": frames,
+        }
+        return {"ui": {"mask_files": [descriptor]}}
 
 
 class SelectSubject:

@@ -34,7 +34,7 @@ FastH3 workflows, whose validation is separate from the toolkit recipes.
 > **Experimental FastH3 / H3 Ultimate support:** validated on an RTX 4090
 > running Linux with the official `comfy-kitchen==0.2.33` wheel and the
 > VSA-capable ComfyUI commit pinned in the
-> [FastH3 ComfyGit recipe](comfygit_fast_h3_environment/README.md).
+> [FastH3 ComfyGit recipe](https://github.com/akatz-ai/h3-relay/tree/v2.0.5/comfygit_fast_h3_environment).
 > Stock ComfyUI alone is not sufficient. Windows GPU inference remains
 > unvalidated, and upstream Sol-Attention edge-case tests still have known
 > failures. These limits apply to the experimental FastH3 path, not a new
@@ -275,10 +275,34 @@ Attention Backend after the FastH3 profile is rejected because those controls
 would make the locked profile ambiguous. Missing VSA gates or CUDA kernels fail
 explicitly instead of silently generating with dense attention.
 
+## Preview and export privacy
+
+After updating, restart ComfyUI and reload the browser tab. Live window
+previews go to the submitting client. The browser stores a per-run restore
+token locally, outside the workflow. Open the saved workflow in the same
+browser profile to restore previews. After clearing site data, changing
+browsers or loading a pre-2.0.5 workflow without a token, run it again to
+populate the grid. Your existing media and recovery files stay on disk.
+
+Staged API clients must keep the `access_token` returned by
+`POST /h3_relay/staged` in memory. Send it in the `X-H3-Run-Token` header
+when requesting status or cancellation. Keep it out of URLs, workflows
+and logs. The widget and validation client handle this automatically.
+
+Use separate ComfyUI instances for people who should not share media,
+workflows or history. Relay's checks cover its own routes. ComfyUI storage,
+extensions on the same origin and the core history and media APIs remain shared.
+
+With `--disable-metadata`, Relay skips tags on newly encoded videos and PNGs
+and skips optional API prompt and workflow archives. Recovery plans and
+checkpoints still contain generation settings and prompt data. Existing files
+are unchanged. Review them before sharing. Check the server console for
+detailed staged job errors.
+
 ## Installation
 
 In ComfyUI Manager, search for **H3 Relay**, install the node pack, and restart
-ComfyUI. Relay 2.0.4 uses ComfyUI’s PyAV for source preparation, previews,
+ComfyUI. Relay 2.0.5 uses ComfyUI’s PyAV for source preparation, previews,
 assembly and 16-bit history export. No FFmpeg or FFprobe executables or PATH
 changes are required. If you see “could not find ffprobe”, update Relay and
 restart ComfyUI.
@@ -370,7 +394,7 @@ at a time:
 All three workflows contain exact experimental runtime and model-install cards.
 
 The matching portable recipe is
-[`comfygit_fast_h3_environment/`](comfygit_fast_h3_environment/README.md).
+[`comfygit_fast_h3_environment/`](https://github.com/akatz-ai/h3-relay/tree/v2.0.5/comfygit_fast_h3_environment).
 It pins official comfy-kitchen 0.2.33 and the required VSA-capable ComfyUI
 commit; the older standard-H3 `comfygit_environment/` is a separate baseline.
 See [validation limits](VALIDATION.md) before treating this experimental path

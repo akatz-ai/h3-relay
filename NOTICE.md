@@ -32,7 +32,9 @@ boundary.
 `h3_relay/compat/triton_int8_large.py` retains two Apache-2.0 Triton kernels
 from Comfy Kitchen with 64-bit pointer offsets. Copyright notices and license
 headers are retained. This is the same qualified correction used by Character
-Swap 1.1.6, applied only to Comfy Kitchen 0.2.35 on CUDA. It adds no workflow
+Swap 1.1.6. Relay checks for the original kernels when starting H3 work on
+Comfy Kitchen 0.2.35 with CUDA. The fix remains process-wide once active.
+Relay leaves other extensions’ replacements alone. It adds no workflow
 node and changes no sampling policy. Remove the adapter when the qualified
 upstream release includes the fix.
 

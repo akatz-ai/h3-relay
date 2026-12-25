@@ -128,13 +128,14 @@ def read_generated_wav(path):
         return pcm.reshape(-1, src.getnchannels()).T.astype(np.float32) / 32768, src.getframerate()
 
 
-def transcode_video(source, destination, crf):
-    """Re-encode H.264 at the selected quality and copy embedded audio and tags."""
+def transcode_video(source, destination, crf, *, copy_metadata=False):
+    """Re-encode H.264 at the selected quality and copy audio, optionally preserving tags."""
     import av
 
     options = {"movflags": "use_metadata_tags+faststart"}
     with av.open(source) as src, av.open(destination, "w", options=options) as dst:
-        dst.metadata.update(src.metadata)
+        if copy_metadata:
+            dst.metadata.update(src.metadata)
         video = src.streams.video[0]
         picture = dst.add_stream("libx264", rate=video.average_rate or video.guessed_rate)
         picture.width, picture.height = video.width, video.height

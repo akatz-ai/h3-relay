@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.5
+
+- Send removal previews only to the requesting browser. Bind preview restore
+  and staged status and cancellation to per-run access tokens. Reload the
+  ComfyUI tab after updating. See the README for API changes.
+- Use relative mask descriptors and shorter render messages. Respect
+  --disable-metadata in new media and optional graph archives. Keep the
+  recovery plan and existing files. Drop completed staged graphs from memory.
+- Defer the Comfy Kitchen 0.2.35 CUDA workaround until H3 work starts and
+  preserve existing kernel replacements. Keep compatible 2.0.4 window locks.
+- Validate the packed node in CI. Keep development graphs, validation notes
+  and ComfyGit recipes in the repository outside the Manager download.
+
 ## 2.0.4
 
 - Process media in ComfyUI with PyAV, including source clips, 16-bit history,

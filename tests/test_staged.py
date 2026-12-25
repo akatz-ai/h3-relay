@@ -1,4 +1,8 @@
+import asyncio
 import importlib.util
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 import pathlib
 import unittest
 
@@ -162,6 +166,58 @@ class StagedPlanTest(unittest.TestCase):
             rewritten["40"]["inputs"]["enhanced"],
             ["h3_relay_restore_ultimate_0002", 0],
         )
+
+
+class StagedResponses(unittest.TestCase):
+    def test_staged_access_is_bound_to_the_submission(self):
+        prompt = {"1": node("H3RelaySequenceStart", run_name="demo"),
+                  "10": node("H3RelayGenerateShot", sequence=["1", 0]),
+                  "20": node("H3RelayEnhanceShot", sequence=["10", 0]),
+                  "40": node("H3RelayAssemble", enhanced=["20", 0])}
+        request = SimpleNamespace(json=AsyncMock(return_value={
+            "prompt": prompt, "assemble_node_id": "40"}), headers={})
+        with patch.dict(STAGED._RUNS, {}), patch.dict(STAGED._TASKS, {}), patch.object(
+                STAGED, "_run_stages", AsyncMock()):
+            submitted = asyncio.run(STAGED._submit(request))
+            self.assertEqual(submitted.status, 202, submitted.text)
+            record = json.loads(submitted.text)
+            request.match_info = {"run_id": record["run_id"]}
+            token = record["access_token"]
+            for handler in (STAGED._status, STAGED._cancel):
+                for value in ("", "other", "é"):
+                    request.headers["X-H3-Run-Token"] = value
+                    self.assertEqual(asyncio.run(handler(request)).status, 404)
+                self.assertFalse(STAGED._RUNS[record["run_id"]]["cancel_requested"])
+                request.headers["X-H3-Run-Token"] = token
+                response = asyncio.run(handler(request))
+                self.assertEqual(response.status, 200)
+                self.assertNotIn(token, response.text)
+            self.assertTrue(json.loads(response.text)["cancel_requested"])
+
+    def test_validation_does_not_echo_private_values(self):
+        request = SimpleNamespace(json=AsyncMock(side_effect=ValueError("private detail")))
+        with self.assertLogs(STAGED._LOG, level="WARNING"):
+            response = asyncio.run(STAGED._submit(request))
+        self.assertEqual(response.status, 400)
+        self.assertNotIn("private detail", response.text)
+
+    def test_progress_excludes_graph_fields_and_raw_errors(self):
+        stage = {"kind": "h3", "title": "private title", "node_id": "1"}
+        run = dict(run_id="run", access_token="private", stages=[stage], prompt={"private": 1}, workflow="private",
+                   run_name="private", client_id="private", cancel_requested=False,
+                   current_prompt_id=None, jobs=[], error=None, future_field="private")
+        with patch.dict(STAGED._RUNS, {"run": run}), self.assertLogs(STAGED._LOG, level="ERROR"), \
+                patch.object(STAGED, "_queue_partial", AsyncMock(side_effect=RuntimeError("private path"))):
+            asyncio.run(STAGED._run_stages("run"))
+            for field in ("prompt", "workflow", "client_id", "run_name"):
+                self.assertNotIn(field, STAGED._RUNS["run"])
+        response = STAGED._progress_response(run)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertNotIn("private", response.text)
+        data = json.loads(response.text)
+        self.assertEqual(data["status"], "error")
+        self.assertEqual(data["stage"]["title"], "H3")
+        self.assertIn("console", data["error"])
 
 
 if __name__ == "__main__":

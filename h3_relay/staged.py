@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import secrets
 import time
 import uuid
 from typing import Any
@@ -223,12 +224,29 @@ def rewrite_stage_with_disk_restores(
     return prompt
 
 
+def _public_stage(stage):
+    # User-supplied node titles may contain prompts or project details.
+    return {"kind": stage["kind"], "title": stage["kind"].upper()}
+
+
 def _public_run(run: dict[str, Any]) -> dict[str, Any]:
+    """Progress for the widget and prompt IDs for the validation client."""
     return {
-        key: copy.deepcopy(value)
-        for key, value in run.items()
-        if key not in {"prompt", "workflow", "client_id"}
+        "run_id": run["run_id"],
+        "status": run["status"],
+        "current_stage": run["current_stage"],
+        "current_prompt_id": run["current_prompt_id"],
+        "cancel_requested": run["cancel_requested"],
+        "stage": _public_stage(run["stage"]) if run["stage"] else None,
+        "stages": [_public_stage(stage) for stage in run["stages"]],
+        "jobs": [{"prompt_id": job["prompt_id"], "status": job["status"]}
+                 for job in run["jobs"]],
+        "error": run["error"],
     }
+
+
+def _progress_response(run, status=200):
+    return web.json_response(_public_run(run), status=status, headers={"Cache-Control": "no-store"})
 
 
 async def _queue_partial(
@@ -345,20 +363,26 @@ async def _run_stages(run_id: str) -> None:
         run["status"] = "cancelled"
         run["finished_at"] = time.time()
         run["current_prompt_id"] = None
-    except Exception as exc:
+    except Exception:
         _LOG.exception("H3 Relay staged run %s failed", run_id)
         run["status"] = "error"
-        run["error"] = str(exc)
+        run["error"] = "Staged execution failed. Check the ComfyUI console for details."
         run["finished_at"] = time.time()
         run["current_prompt_id"] = None
     finally:
         run["updated_at"] = time.time()
+        # Polling needs only the public summary after a terminal state.
+        progress = _public_run(run)
+        progress["access_token"] = run["access_token"]
+        _RUNS[run_id] = progress
         _TASKS.pop(run_id, None)
 
 
 async def _submit(request):
     try:
         body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("Expected a staged workflow object.")
         prompt = body.get("prompt")
         workflow = body.get("workflow")
         assemble_node_id = str(body.get("assemble_node_id") or "")
@@ -373,10 +397,13 @@ async def _submit(request):
         memory_mode = str(body.get("memory_mode") or "minimum_ram")
         if memory_mode not in {"minimum_ram", "balanced", "keep_models"}:
             raise ValueError("Unknown staged memory mode: %s" % memory_mode)
-    except (TypeError, ValueError) as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+    except (TypeError, ValueError, AttributeError):
+        _LOG.warning("Invalid staged request", exc_info=True)
+        return web.json_response({"error": "Invalid staged workflow. Check the Assemble node, "
+                                 "run name and memory mode."}, status=400)
     run_id = str(uuid.uuid4())
     run = {
+        "access_token": secrets.token_hex(32),
         "run_id": run_id,
         "status": "queued",
         "created_at": time.time(),
@@ -399,25 +426,33 @@ async def _submit(request):
     _RUNS[run_id] = run
     task = asyncio.create_task(_run_stages(run_id))
     _TASKS[run_id] = task
-    return web.json_response(_public_run(run), status=202)
+    return web.json_response({**_public_run(run), "access_token": run["access_token"]},
+                             status=202, headers={"Cache-Control": "no-store"})
+
+
+def _authorized_run(request):
+    run = _RUNS.get(request.match_info["run_id"])
+    token = request.headers.get("X-H3-Run-Token", "")
+    if run and token.isascii() and secrets.compare_digest(token, run["access_token"]):
+        return run
+    return None
 
 
 async def _status(request):
-    run_id = str(request.match_info.get("run_id") or "")
-    run = _RUNS.get(run_id)
+    run = _authorized_run(request)
     if run is None:
         return web.json_response({"error": "Unknown staged run."}, status=404)
-    return web.json_response(_public_run(run))
+    return _progress_response(run)
 
 
 async def _cancel(request):
-    run_id = str(request.match_info.get("run_id") or "")
-    run = _RUNS.get(run_id)
+    run = _authorized_run(request)
     if run is None:
         return web.json_response({"error": "Unknown staged run."}, status=404)
-    run["cancel_requested"] = True
-    run["updated_at"] = time.time()
-    return web.json_response(_public_run(run))
+    if run["status"] in {"queued", "running"}:
+        run["cancel_requested"] = True
+        run["updated_at"] = time.time()
+    return _progress_response(run)
 
 
 def register_routes() -> bool:

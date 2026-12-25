@@ -1,8 +1,5 @@
 """H3 Relay ComfyUI custom nodes."""
 
-from .compat import install as install_runtime_compatibility
-install_runtime_compatibility()
-
 from .nodes import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS
 
 from .person_remover import NODE_CLASS_MAPPINGS as REMOVAL_NODES, NODE_DISPLAY_NAME_MAPPINGS as REMOVAL_NAMES

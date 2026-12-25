@@ -1,9 +1,7 @@
 # Windowed edit validation — 2026-10-07 Pacific
 
-Environment: `labs-direct-swap` on akatz-arch, owned review container
-`akatz-labs-workflow-review-20261007`, ComfyGit 0.7.1, ComfyUI
-`2255709aa0be2deade91c7c80cda49d31b73906f`. Models are host-mounted read-only
-from `/data/models`; no model bytes were added to the container or this repository.
+Test environment used ComfyGit 0.7.1, ComfyUI
+`2255709aa0be2deade91c7c80cda49d31b73906f`. Models were mounted read-only.
 H3 Relay base: `09722780e3f2ac12ede8059789b7a926b1d81be8` plus this branch.
 
 ## Baseline and registration
@@ -53,8 +51,8 @@ existing `labs-turbo8-character.png`. No user source was overwritten.
   This is technical validation, not human acceptance of character or seam quality.
 
 Detailed graphs, prompt histories, manifests, browser screenshots and test
-artifacts are retained on the hub at
-`/home/akatz/dev/artifacts/labs-character-swap-relay-20261007/`.
+artifacts are retained under the run name
+`labs-character-swap-relay-20261007`.
 
 ## Reroll and restart persistence
 
@@ -101,7 +99,7 @@ Validation on the same Arch review environment:
 - Submission `ee803135-98f3-4799-88e2-2e8bcc00b355` kept the same input/configuration
   and restored that exact locked record with `controls_reset=false` and no sampler.
 - No uncaught browser errors. Evidence is in
-  `/home/akatz/dev/artifacts/labs-relay-auto-reset-20261007/`.
+  `labs-relay-auto-reset-20261007`.
 
 ## Automatic reuse without manual lock controls
 
@@ -127,7 +125,7 @@ Validation used a separate workflow UUID and a 43-frame sample at 800×608 with
 - Browser reload restored both cards and automatic reuse. No Lock/Unlock labels
   or uncaught browser errors. Six focused Person Remover tests passed.
 - Queue empty after testing. Graphs, histories, manifests and screenshot are in
-  `/home/akatz/dev/artifacts/labs-relay-controls-20261007/`.
+  `labs-relay-controls-20261007`.
 
 ## Master seed and deterministic window seeds
 
@@ -154,7 +152,7 @@ Validation used an isolated workflow UUID, 43 source frames at 800×608,
 - 25 focused cache, preview, windowed-edit and Person Remover tests passed in
   the runtime Python environment. Queue empty after testing.
 - Graph, manifests, browser script, histories and screenshot are retained at
-  `/home/akatz/dev/artifacts/labs-relay-master-seed-20261007/`.
+  `labs-relay-master-seed-20261007`.
 
 This proves the master-change and prefix-reuse behavior with real sampling;
 it is not a new visual-quality evaluation of the character-swap model.
@@ -187,7 +185,7 @@ eight steps, 800×608 resolution, 22-frame windows and 18-frame history:
 - Reopened the saved workflow through the Tailnet userdata route and verified
   its contents match the source artifact. Sol output played in the browser;
   both final MP4s support HTTP 206 ranged downloads over Tailnet HTTPS.
-- Evidence: `/home/akatz/dev/artifacts/labs-relay-native-sol-20261008/`.
+- Evidence: `labs-relay-native-sol-20261008`.
 
 ## Incrementing window seeds and single-window parity (2026-10-08 UTC)
 
@@ -219,7 +217,7 @@ and Sol bypassed. All shared API inputs were checked for equality.
   master changes and preservation of same-master per-window overrides.
 - Both outputs support HTTP 206 ranged playback over Tailnet HTTPS. No uncaught
   browser errors; queue empty after verification.
-- Evidence: `/home/akatz/dev/artifacts/labs-relay-sequential-seed-20261008/`.
+- Evidence: `labs-relay-sequential-seed-20261008`.
 
 This verifies the first-window comparison under matched conditions, not general
 bitwise determinism across devices, software versions or continuation windows.

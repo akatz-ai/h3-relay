@@ -11,6 +11,7 @@ import logging
 import torch
 import torch.nn.functional as F
 
+from .compat import prepare_h3_int8
 from .video_prep import LabsH3PrepareVideo
 from .planning import HISTORY, WINDOWS, plan_windows, validate_settings, window_starts, plan_segment
 
@@ -100,6 +101,7 @@ class H3RelayWindowPlan:
 
     def plan(self, source_frames, window_frames, history_frames, seed,
              schedule="adaptive", seed_mode="fixed", seed_overrides="{}", initial_history=None):
+        prepare_h3_int8()
         size, history = validate_settings(window_frames, history_frames)
         initial = 0 if initial_history is None else len(initial_history)
         if initial and schedule != "segment":

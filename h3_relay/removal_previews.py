@@ -6,6 +6,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import secrets
 import threading
 import uuid
 
@@ -41,12 +42,38 @@ def _run_path(run_id, *parts):
     return child_path(_root(), run_id, *parts)
 
 
-def _publish(run):
+def _preview_payload(run):
+    """Send just what the window grid, interruption and reroll controls use."""
+    payload = {key: run[key] for key in (
+        "run_id", "node_id", "workflow_id", "prompt_id", "window_frames", "window_policy",
+        "seed", "total", "status", "config_key", "controls_reset",
+    ) if key in run}
+    payload["segments"] = []
+    for segment in run["segments"]:
+        card = {key: segment[key] for key in (
+            "index", "start", "frames", "record_id", "seed", "reused",
+        ) if key in segment}
+        for kind in ("video", "poster"):
+            if kind in segment:
+                card[kind] = {k: segment[kind][k] for k in ("filename", "subfolder", "type")}
+        if segment.get("error"):
+            card["error"] = "Preview unavailable"
+        payload["segments"].append(card)
+    return payload
+
+
+def _publish(run, client_id, token=None):
     _write_json(_run_path(run["run_id"], "manifest.json"), run)
+    # ComfyUI treats a missing destination as a broadcast. API/headless jobs
+    # still save their previews without notifying unrelated browser sessions.
+    if not client_id:
+        return
     from server import PromptServer
-    # Broadcast intentionally: another browser may be watching the same workflow.
     try:
-        PromptServer.instance.send_sync(EVENT, json.loads(json.dumps(run)))
+        payload = _preview_payload(run)
+        if token:
+            payload["access_token"] = token
+        PromptServer.instance.send_sync(EVENT, payload, client_id)
     except Exception:
         _LOG.warning("Could not send removal preview; it remains available on disk", exc_info=True)
 
@@ -54,7 +81,9 @@ def _publish(run):
 def begin_run(node_id, extra_pnginfo, starts, window_frames, source_frames, seed,
               config_key=None, controls_reset=False, window_plan=None, window_policy=None):
     from comfy_execution.utils import get_executing_context
+    from server import PromptServer
     context = get_executing_context()
+    client_id = getattr(PromptServer.instance, "client_id", None) if context else None
     workflow = (extra_pnginfo or {}).get("workflow", {})
     run_id = uuid.uuid4().hex
     run = {"run_id": run_id, "node_id": str(node_id or ""),
@@ -62,18 +91,22 @@ def begin_run(node_id, extra_pnginfo, starts, window_frames, source_frames, seed
            "prompt_id": str(context.prompt_id if context else ""),
            "window_frames": window_frames, "source_frames": source_frames,
            "seed": str(seed), "total": len(starts), "segments": [], "status": "rendering"}
+    # Only the initial targeted event delivers the browser's restore token.
+    token = secrets.token_hex(32) if client_id else None
+    if token:
+        run["token_digest"] = hashlib.sha256(token.encode()).hexdigest()
     if window_plan is not None:
         run.update(window_plan=window_plan, window_policy=window_policy)
     if config_key is not None:
         run.update(config_key=config_key, controls_reset=controls_reset)
     with _LOCK:
         _run_path(run_id).mkdir()
-        _RUNS[run_id] = run
+        _RUNS[run_id] = run, client_id
         while len(_RUNS) > 64:
             del _RUNS[next(iter(_RUNS))]
         _write_json(child_path(_root(), _key(run["workflow_id"], run["node_id"]) + ".json"),
                     {"run_id": run_id})
-        _publish(run)
+        _publish(run, client_id, token)
     return run_id
 
 
@@ -128,7 +161,7 @@ def publish_window(run_id, index, frames, start, discarded_overlap, record=None,
         _LOG.warning("Window preview failed", exc_info=True)
         segment["error"] = f"Preview unavailable: {type(error).__name__}"
     with _LOCK:
-        run = _RUNS.get(run_id)
+        run, client_id = _RUNS.get(run_id, (None, None))
         if run is None:
             run = json.loads((_run_path(run_id, "manifest.json")).read_text())
         if run["run_id"] != run_id:
@@ -140,7 +173,7 @@ def publish_window(run_id, index, frames, start, discarded_overlap, record=None,
                                  key=lambda s: s["index"])
         if len(run["segments"]) == run["total"]:
             run["status"] = "complete"
-        _publish(run)
+        _publish(run, client_id)
 
 
 def latest_run(workflow_id, node_id, run_id=None):
@@ -174,11 +207,21 @@ def register_routes():
         node_id = request.query.get("node_id", "")
         if len(workflow_id) > 512 or len(node_id) > 128:
             raise web.HTTPBadRequest()
-        run = latest_run(workflow_id, node_id, request.query.get("run_id"))
-        if run and run["status"] != "complete":
+        # The latest pointer is for server-side recovery only. Workflow and
+        # node IDs are often identical for everyone using the same template.
+        run_id = request.query.get("run_id")
+        if not run_id:
+            raise web.HTTPBadRequest()
+        run = latest_run(workflow_id, node_id, run_id)
+        token = request.headers.get("X-H3-Run-Token", "")
+        if not run or not token or not secrets.compare_digest(
+                hashlib.sha256(token.encode()).hexdigest(), run.get("token_digest", "")):
+            raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
+        if run["status"] != "complete":
             running, pending = PromptServer.instance.prompt_queue.get_current_queue()
             if not any(str(item[1]) == run["prompt_id"] for item in running + pending):
                 run["status"] = "stopped"
-        return web.json_response(run, headers={"Cache-Control": "no-store"})
+        return web.json_response(_preview_payload(run),
+                                 headers={"Cache-Control": "no-store"})
 
     _REGISTERED = True
