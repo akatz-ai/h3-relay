@@ -5,6 +5,8 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+from PIL import Image
 
 import av
 import numpy as np
@@ -71,6 +73,30 @@ class MediaExports(unittest.TestCase):
             levels = [frame.to_ndarray(format="rgb24").mean() for frame in src.decode(video=0)]
             self.assertEqual(len(levels), 22)
             np.testing.assert_allclose(levels[9:13], [0, 85, 170, 255], atol=6)
+
+    def test_disable_metadata_applies_to_new_and_cached_sources(self):
+        frames = torch.rand(12, 32, 32, 3)
+        tags = {"prompt": "private", "workflow": "private", "h3_seed": "123"}
+        old = str(self.root / "old.mp4")
+        chain._write_segment_video(frames, old, 24, 18, tags)
+        with av.open(old) as src:
+            self.assertEqual(src.metadata["workflow"], "private")
+        with patch.object(chain.comfy_args, "disable_metadata", True):
+            new, remux, transcode, join, png = [str(self.root / f) for f in
+                ("new.mp4", "sound.mp4", "transcode.mp4", "join.mp4", "frame.png")]
+            chain._write_segment_video(frames, new, 24, 18, tags)
+            chain._pyav_mux_audio(old, {"sample_rate": 24000, "waveform": torch.zeros(1, 1, 12000)},
+                                  remux, 192, 12)
+            nodes._transcode_video(old, transcode, 21)
+            chain._pyav_concat_video([old], [12], join, tags)
+            for path in (new, remux, transcode, join):
+                with av.open(path) as src:
+                    self.assertTrue(tags.keys().isdisjoint(src.metadata))
+                    self.assertEqual(len(list(src.decode(video=0))), 12)
+            chain._write_png(png, frames[0], 1, tags)
+            with Image.open(png) as image:
+                self.assertTrue(tags.keys().isdisjoint(image.info))
+            self.assertEqual(chain._manifest_media_metadata({"run_name": "private"}), {})
 
     def test_history_failure_does_not_clobber_or_leave_partial_file(self):
         path = self.root / "history.mkv"

@@ -270,10 +270,12 @@ async function refresh(state) {
     if (!mounts.has(state)) return;
     const revision = state.revision;
     const requestedRun = state.node.properties.h3_removal_preview_run;
-    const query = new URLSearchParams({workflow_id: workflowId(), node_id: String(state.node.id)});
-    // A saved pending reroll may finish while the browser is closed. Follow
-    // this node's latest run until that request has adopted its new results.
-    if (requestedRun && controls(state).requested_from_run !== requestedRun) query.set("run_id", requestedRun);
+    // Only restore a run delivered to this client or explicitly saved with
+    // the workflow. The targeted preview event adopts a new reroll ID.
+    if (!requestedRun) return;
+    const query = new URLSearchParams({
+        workflow_id: workflowId(), node_id: String(state.node.id), run_id: requestedRun,
+    });
     try {
         const response = await api.fetchApi(`/h3_relay/removal/previews?${query}`);
         if (response.ok) {

@@ -1,4 +1,8 @@
+import asyncio
 import importlib.util
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 import pathlib
 import unittest
 
@@ -162,6 +166,31 @@ class StagedPlanTest(unittest.TestCase):
             rewritten["40"]["inputs"]["enhanced"],
             ["h3_relay_restore_ultimate_0002", 0],
         )
+
+
+class StagedResponses(unittest.TestCase):
+    def test_validation_does_not_echo_private_values(self):
+        request = SimpleNamespace(json=AsyncMock(side_effect=ValueError("private detail")))
+        with self.assertLogs(STAGED._LOG, level="WARNING"):
+            response = asyncio.run(STAGED._submit(request))
+        self.assertEqual(response.status, 400)
+        self.assertNotIn("private detail", response.text)
+
+    def test_progress_excludes_graph_fields_and_raw_errors(self):
+        stage = {"kind": "h3", "title": "private title", "node_id": "1"}
+        run = dict(run_id="run", stages=[stage], prompt={"private": 1}, workflow="private",
+                   run_name="private", client_id="private", cancel_requested=False,
+                   current_prompt_id=None, jobs=[], error=None, future_field="private")
+        with patch.dict(STAGED._RUNS, {"run": run}), self.assertLogs(STAGED._LOG, level="ERROR"), \
+                patch.object(STAGED, "_queue_partial", AsyncMock(side_effect=RuntimeError("private path"))):
+            asyncio.run(STAGED._run_stages("run"))
+        response = STAGED._progress_response(run)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertNotIn("private", response.text)
+        data = json.loads(response.text)
+        self.assertEqual(data["status"], "error")
+        self.assertEqual(data["stage"]["title"], "H3")
+        self.assertIn("console", data["error"])
 
 
 if __name__ == "__main__":

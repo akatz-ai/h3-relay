@@ -111,9 +111,9 @@ must match for reuse. Changing any of them automatically starts a fresh window
 set, clears old checkpoint selections and per-window seed overrides, and replaces the preview
 grid when Run is clicked. The panel explains that inputs/settings changed.
 Existing output files and checkpoints remain on disk; they are never reused
-for the changed configuration. Workflow
-ID and node ID isolate checkpoint ownership. Preview identity is saved in the
-workflow, allowing reload and reconnect. Cache files remain on the serving
+for the changed configuration. Workflow and node IDs group checkpoints.
+Preview updates go to the requesting browser. Reload and reconnect use the
+exact run ID saved in the workflow. These IDs do not authenticate users. Cache files remain on the serving
 machine under `output/__h3_removal_cache/`; saved JSON does not contain them.
 Large windows accumulate RAM and disk use; this is an experimentation workflow,
 not a streaming implementation. Checkpoints are deliberately not auto-deleted.

@@ -13,6 +13,7 @@ from typing import Any
 import comfy.ldm.modules.attention as attention_module
 import comfy.samplers as sampler_module
 import folder_paths
+from comfy.cli_args import args as comfy_args
 from comfy_api.latest import InputImpl, io
 from comfy_execution.graph_utils import GraphBuilder
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
@@ -724,7 +725,7 @@ def _transcode_video(source: str, destination: str, output_crf: int) -> None:
     temporary = "%s.%s.tmp.mp4" % (destination, uuid.uuid4().hex)
     context._safe_unlink(temporary)
     try:
-        transcode_video(source, temporary, output_crf)
+        transcode_video(source, temporary, output_crf, copy_metadata=not comfy_args.disable_metadata)
         os.replace(temporary, destination)
     finally:
         context._safe_unlink(temporary)
@@ -780,7 +781,7 @@ def _raw_preview_with_audio(sequence: dict[str, Any], output_crf: int = 18):
         picture = temporary + ".picture.mp4"
         try:
             if output_crf != 18:
-                transcode_video(source, picture, output_crf)
+                transcode_video(source, picture, output_crf, copy_metadata=not comfy_args.disable_metadata)
                 source = picture
             pcm, rate = read_generated_wav(audio)
             soundtrack = {"waveform": context.torch.from_numpy(pcm).unsqueeze(0),
@@ -3136,9 +3137,7 @@ def _open_video_encoder(
     container = context.av.open(
         path, mode="w", options={"movflags": "use_metadata_tags+faststart"}
     )
-    for key, value in metadata.items():
-        if value is not None:
-            container.metadata[str(key)] = str(value)
+    container.metadata.update(context._media_tags(metadata))
     stream = container.add_stream("libx264", rate=Fraction(int(fps), 1))
     stream.width = int(width)
     stream.height = int(height)

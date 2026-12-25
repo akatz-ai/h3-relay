@@ -275,6 +275,23 @@ Attention Backend after the FastH3 profile is rejected because those controls
 would make the locked profile ambiguous. Missing VSA gates or CUDA kernels fail
 explicitly instead of silently generating with dense attention.
 
+## Preview and export privacy
+
+Relay sends live window previews to the ComfyUI browser that queued the job.
+Reopening a saved workflow restores its recorded preview run. A fresh copy of
+a template no longer looks up the last render by workflow and node ID alone.
+If you close the browser before a reroll starts, the saved workflow may still
+point to the previous run.
+
+Treat workflow JSON and run IDs as private. A run ID identifies a render and
+does not authenticate a user. Use separate ComfyUI instances for users who
+should not share media, workflow history or storage.
+
+ComfyUI’s `--disable-metadata` option omits Relay tags from newly encoded
+videos and PNGs. Existing files and recovery data in local caches remain
+unchanged. Staged runs show brief errors in the browser. Check the server
+console for diagnostic details.
+
 ## Installation
 
 In ComfyUI Manager, search for **H3 Relay**, install the node pack, and restart

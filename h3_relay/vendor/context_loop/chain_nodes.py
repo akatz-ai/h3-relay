@@ -30,6 +30,7 @@ from fractions import Fraction
 from typing import Any
 
 import folder_paths
+from comfy.cli_args import args as comfy_args
 
 from ... import cache as relay_cache
 from ...local_paths import child_path
@@ -2087,7 +2088,7 @@ def _available_run_archives(plan: dict[str, Any]) -> dict[str, str]:
 
 def _archive_media_metadata(archives: Any) -> dict[str, str]:
     """Load ComfyUI-compatible video tags from persisted run archives."""
-    if not isinstance(archives, dict):
+    if comfy_args.disable_metadata or not isinstance(archives, dict):
         return {}
     metadata = {}
     for archive_key, tag in (("api_prompt", "prompt"),
@@ -2423,6 +2424,13 @@ def _slice_audio_after_external_context(
     }
 
 
+def _media_tags(metadata):
+    """Respect ComfyUI's export setting without altering local recovery data."""
+    if comfy_args.disable_metadata or not metadata:
+        return {}
+    return {str(key): str(value) for key, value in metadata.items() if value is not None}
+
+
 def _write_segment_video(images: Any, path: str, fps: int, crf: int,
                          metadata: dict[str, Any] | None = None) -> None:
     if av is None or torch is None:
@@ -2441,10 +2449,7 @@ def _write_segment_video(images: Any, path: str, fps: int, crf: int,
         container = av.open(
             temporary, mode="w",
             options={"movflags": "use_metadata_tags+faststart"})
-        if metadata:
-            for key, value in metadata.items():
-                if value is not None:
-                    container.metadata[str(key)] = str(value)
+        container.metadata.update(_media_tags(metadata))
         stream = container.add_stream("libx264", rate=Fraction(int(fps), 1))
         stream.width = width
         stream.height = height
@@ -5700,9 +5705,7 @@ def _pyav_concat_video(segment_paths: list[str], delivered_frames: list[int],
         output = av.open(
             path, mode="w",
             options={"movflags": "use_metadata_tags+faststart"})
-        for key, value in metadata.items():
-            if value is not None:
-                output.metadata[str(key)] = str(value)
+        output.metadata.update(_media_tags(metadata))
 
         output_stream = None
         expected_signature = None
@@ -5849,9 +5852,7 @@ def _pyav_blend_video(
         output = av.open(
             path, mode="w",
             options={"movflags": "use_metadata_tags+faststart"})
-        for key, value in metadata.items():
-            if value is not None:
-                output.metadata[str(key)] = str(value)
+        output.metadata.update(_media_tags(metadata))
         stream = output.add_stream("libx264", rate=Fraction(FPS, 1))
         stream.width = width
         stream.height = height
@@ -5968,8 +5969,7 @@ def _pyav_mux_audio(video_path: str, audio: dict[str, Any], path: str,
         output = av.open(
             path, mode="w",
             options={"movflags": "use_metadata_tags+faststart"})
-        for key, value in source.metadata.items():
-            output.metadata[str(key)] = str(value)
+        output.metadata.update(_media_tags(source.metadata))
         output_video = output.add_stream_from_template(input_video)
         output_audio = output.add_stream("aac", rate=sample_rate)
         output_audio.bit_rate = int(bitrate_kbps) * 1000
@@ -6008,6 +6008,8 @@ def _pyav_mux_audio(video_path: str, audio: dict[str, Any], path: str,
 
 
 def _manifest_media_metadata(manifest: dict[str, Any]) -> dict[str, str]:
+    if comfy_args.disable_metadata:
+        return {}
     metadata = _archive_media_metadata(manifest.get("archives"))
     metadata.update({
         "title": "MiniMax H3 chain - %s" % manifest.get("run_name", "h3_chain"),
@@ -6085,9 +6087,8 @@ def _write_png(path: str, image: Any, compression: int,
     pixels = (torch.clamp(image[..., :3], 0.0, 1.0) * 255.0)
     pixels = pixels.round().to(device="cpu", dtype=torch.uint8).numpy()
     pnginfo = PngImagePlugin.PngInfo()
-    for key, value in metadata.items():
-        if value is not None:
-            pnginfo.add_text(str(key), str(value))
+    for key, value in _media_tags(metadata).items():
+        pnginfo.add_text(key, value)
     temporary = "%s.%s.tmp" % (path, uuid.uuid4().hex)
     try:
         Image.fromarray(pixels).save(

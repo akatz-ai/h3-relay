@@ -116,15 +116,35 @@ async def main():
         graph["generate"] = {"class_type": "ToolkitGeneration", "inputs": {"frames": ["window", 0], "audio": ["window", 2]}}
         graph["append"]["inputs"].update(frames=["generate", 0], audio=["generate", 1])
 
+        class PreviewReceiver:
+            def __init__(self):
+                self.events = []
+
+            async def send_json(self, message):
+                if message["type"] == removal_previews.EVENT:
+                    self.events.append(message["data"])
+
         async def render():
             prompt_id = str(uuid.uuid4())
             valid = await execution.validate_prompt(prompt_id, graph, None)
             assert valid[0], valid
             executor = execution.PromptExecutor(server, cache_type=execution.CacheType.CLASSIC,
                 cache_args={"lru": 0, "ram": 0, "ram_inactive": 0}, asset_manager=assets)
-            await executor.execute_async(graph, prompt_id, {}, valid[2])
+            owner, observer = PreviewReceiver(), PreviewReceiver()
+            server.sockets = {"owner": owner, "observer": observer}
+            await executor.execute_async(graph, prompt_id, {"client_id": "owner"}, valid[2])
             assert executor.success, executor.status_messages
-            return removal_previews.latest_run("", "review")
+            # Let send_sync post its callbacks before dispatching through ComfyUI.
+            await asyncio.sleep(0)
+            while not server.messages.empty():
+                event, payload, sid = server.messages.get_nowait()
+                if event == removal_previews.EVENT:
+                    await server.send(event, payload, sid)
+            run = removal_previews.latest_run("", "review")
+            assert owner.events[-1]["run_id"] == run["run_id"]
+            assert owner.events[-1]["status"] == "complete"
+            assert not observer.events, "Preview should only reach its requesting client"
+            return run
 
         original = await render()
         assert CountGeneration.calls == 3, CountGeneration.calls
