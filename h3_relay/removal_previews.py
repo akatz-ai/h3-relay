@@ -6,6 +6,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import secrets
 import threading
 import uuid
 
@@ -61,7 +62,7 @@ def _preview_payload(run):
     return payload
 
 
-def _publish(run, client_id):
+def _publish(run, client_id, token=None):
     _write_json(_run_path(run["run_id"], "manifest.json"), run)
     # ComfyUI treats a missing destination as a broadcast. API/headless jobs
     # still save their previews without notifying unrelated browser sessions.
@@ -69,7 +70,10 @@ def _publish(run, client_id):
         return
     from server import PromptServer
     try:
-        PromptServer.instance.send_sync(EVENT, _preview_payload(run), client_id)
+        payload = _preview_payload(run)
+        if token:
+            payload["access_token"] = token
+        PromptServer.instance.send_sync(EVENT, payload, client_id)
     except Exception:
         _LOG.warning("Could not send removal preview; it remains available on disk", exc_info=True)
 
@@ -87,6 +91,10 @@ def begin_run(node_id, extra_pnginfo, starts, window_frames, source_frames, seed
            "prompt_id": str(context.prompt_id if context else ""),
            "window_frames": window_frames, "source_frames": source_frames,
            "seed": str(seed), "total": len(starts), "segments": [], "status": "rendering"}
+    # Only the initial targeted event delivers the browser's restore token.
+    token = secrets.token_hex(32) if client_id else None
+    if token:
+        run["token_digest"] = hashlib.sha256(token.encode()).hexdigest()
     if window_plan is not None:
         run.update(window_plan=window_plan, window_policy=window_policy)
     if config_key is not None:
@@ -98,7 +106,7 @@ def begin_run(node_id, extra_pnginfo, starts, window_frames, source_frames, seed
             del _RUNS[next(iter(_RUNS))]
         _write_json(child_path(_root(), _key(run["workflow_id"], run["node_id"]) + ".json"),
                     {"run_id": run_id})
-        _publish(run, client_id)
+        _publish(run, client_id, token)
     return run_id
 
 
@@ -205,11 +213,15 @@ def register_routes():
         if not run_id:
             raise web.HTTPBadRequest()
         run = latest_run(workflow_id, node_id, run_id)
-        if run and run["status"] != "complete":
+        token = request.headers.get("X-H3-Run-Token", "")
+        if not run or not token or not secrets.compare_digest(
+                hashlib.sha256(token.encode()).hexdigest(), run.get("token_digest", "")):
+            raise web.HTTPNotFound(headers={"Cache-Control": "no-store"})
+        if run["status"] != "complete":
             running, pending = PromptServer.instance.prompt_queue.get_current_queue()
             if not any(str(item[1]) == run["prompt_id"] for item in running + pending):
                 run["status"] = "stopped"
-        return web.json_response(_preview_payload(run) if run else None,
+        return web.json_response(_preview_payload(run),
                                  headers={"Cache-Control": "no-store"})
 
     _REGISTERED = True

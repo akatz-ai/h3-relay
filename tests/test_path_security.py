@@ -54,6 +54,22 @@ class PathSecurityTests(unittest.TestCase):
             self.assertTrue(torch.equal(expanded, raw))
             self.assertEqual(json.loads(provenance)["sha256"], digest)
 
+    def test_mask_paths_are_root_relative_in_ui_and_provenance(self):
+        ui = mask.SaveMaskNPZ().save(torch.ones(1, 2, 2), "sub/subject", 1)["ui"]
+        descriptor, = ui["mask_files"]
+        self.assertEqual(descriptor["path"], "sub/subject.npz")
+        self.assertEqual(descriptor["subfolder"], "sub")
+        self.assertEqual(descriptor["filename"], "subject.npz")
+        self.assertEqual(descriptor["type"], "output")
+        self.assertNotIn(str(self.base), json.dumps(ui))
+        original = self.roots["output"] / descriptor["path"]
+        target = self.roots["input"] / descriptor["path"]
+        target.parent.mkdir()
+        original.rename(target)
+        _, _, metadata = mask.SavedPersonMask().load(str(target), torch.ones(1, 2, 2, 3), 1, 0)
+        self.assertEqual(json.loads(metadata)["file"], descriptor["path"])
+        self.assertEqual(json.loads(metadata)["sha256"], descriptor["sha256"])
+
     def test_mask_rejects_nonregular_files(self):
         for value in (".", "missing.npz"):
             with self.subTest(value=value), self.assertRaises(ValueError):

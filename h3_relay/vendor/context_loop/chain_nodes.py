@@ -1823,7 +1823,7 @@ def _publish_final_review_preview(
         return
     pending = _PENDING_FINAL_REVIEW_PREVIEWS.pop(
         _final_review_preview_key(manifest), None)
-    if pending is None or PromptServer is None or PromptServer.instance is None:
+    if not pending or not pending.get("client_id") or PromptServer is None or PromptServer.instance is None:
         return
     payload = {
         "token": pending["token"],
@@ -2056,7 +2056,7 @@ def _write_run_archives(plan: dict[str, Any], api_prompt: Any = None,
 
     `plan.json` is always written and represents the exact effective revision,
     including review-gate prompt/seed changes. The frontend workflow and API
-    prompt are written when ComfyUI supplies their standard hidden metadata.
+    prompt are optional. Skip both when metadata is disabled.
     Existing workflow archives are retained if a non-Comfy caller later saves
     another segment without hidden metadata.
     """
@@ -2065,6 +2065,8 @@ def _write_run_archives(plan: dict[str, Any], api_prompt: Any = None,
     archived_plan["format"] = "h3_chain_plan_archive_v1"
     archived_plan["editor_plan"] = _effective_editor_plan(plan)
     _atomic_json(paths["plan"], archived_plan)
+    if comfy_args.disable_metadata:
+        return {"plan": _relative_output_path(paths["plan"])}
 
     patched_prompt, plan_node_ids = _matching_plan_node_ids(api_prompt, plan)
     if patched_prompt is not None:
@@ -2083,7 +2085,7 @@ def _write_run_archives(plan: dict[str, Any], api_prompt: Any = None,
 def _available_run_archives(plan: dict[str, Any]) -> dict[str, str]:
     paths = _run_archive_paths(plan)
     return {key: _relative_output_path(path) for key, path in paths.items()
-            if os.path.isfile(path)}
+            if (key == "plan" or not comfy_args.disable_metadata) and os.path.isfile(path)}
 
 
 def _archive_media_metadata(archives: Any) -> dict[str, str]:
@@ -4792,14 +4794,13 @@ class MiniMaxH3ChainSegmentSave:
             relay_cache.maybe_prune_run(keep_per_shot=2)
 
         retained = "; previous revision retained" if previous_revision else ""
-        audio_status = (" + generated WAV %s" % published_audio
+        audio_status = (" + generated WAV"
                         if published_audio is not None else "")
-        blend_status = (" + %d-frame blend artifact %s" %
-                        (blend_frames, published_blend)
+        blend_status = (" + %d-frame blend artifact" % blend_frames
                         if published_blend is not None else "")
         status = ("saved clip %d/%d revision %s: %s + checkpoint %s%s%s%s" %
-                  (index, len(plan["shots"]), transaction, published_segment,
-                   published_checkpoint, audio_status, blend_status, retained))
+                  (index, len(plan["shots"]), transaction, os.path.basename(published_segment),
+                   os.path.basename(published_checkpoint), audio_status, blend_status, retained))
         _LOG.info("H3 Chain %s", status)
         return {"ui": {"text": [status]}, "result": (segment, status)}
 
@@ -4996,6 +4997,10 @@ class MiniMaxH3ChainReview:
         if PromptServer is None or web is None:
             raise RuntimeError("H3 Chain Review requires ComfyUI's prompt server.")
 
+        client_id = PromptServer.instance.client_id
+        if not client_id:
+            raise RuntimeError("Interactive H3 review needs a browser. Disable review for API runs.")
+
         # Publish the persisted video and pending token BEFORE preparing the
         # optional audiovisual preview. Firefox/proxy websocket differences
         # made this ordering bug look like a dead button: a slow or stuck audio
@@ -5048,7 +5053,7 @@ class MiniMaxH3ChainReview:
         }
         PromptServer.instance.send_sync(
             "minimax_h3_context_loop_review", dict(payload),
-            PromptServer.instance.client_id)
+            client_id)
 
         if audio is not None:
             # Keep tensor conversion on Comfy's execution thread to avoid
@@ -5071,7 +5076,7 @@ class MiniMaxH3ChainReview:
             })
             PromptServer.instance.send_sync(
                 "minimax_h3_context_loop_review", dict(payload),
-                PromptServer.instance.client_id)
+                client_id)
 
         if unload_models_while_waiting:
             try:
@@ -5094,7 +5099,7 @@ class MiniMaxH3ChainReview:
                         "minimax_h3_context_loop_review_resolved",
                         {"token": token, "node_id": payload["node_id"],
                          "action": "interrupted", "status": status},
-                        PromptServer.instance.client_id)
+                        client_id)
                 except Exception as exc:
                     _LOG.warning(
                         "H3 Chain Review could not publish interruption: %s",
@@ -5117,14 +5122,14 @@ class MiniMaxH3ChainReview:
                 ] = {
                     "token": token,
                     "node_id": payload["node_id"],
-                    "client_id": PromptServer.instance.client_id,
+                    "client_id": client_id,
                 }
             if timed_out:
                 PromptServer.instance.send_sync(
                     "minimax_h3_context_loop_review_resolved",
                     {"token": token, "node_id": payload["node_id"],
                      "action": "timeout_approve", "status": status},
-                    PromptServer.instance.client_id)
+                    client_id)
             return {"ui": {"text": [status]}, "result": (segment, status)}
         if action == "stop":
             if ExecutionBlocker is None:
@@ -5152,7 +5157,7 @@ class MiniMaxH3ChainReview:
                 resolved["partial_video"] = partial_item
             PromptServer.instance.send_sync(
                 "minimax_h3_context_loop_review_resolved", resolved,
-                PromptServer.instance.client_id)
+                client_id)
             return {
                 "ui": {"text": [status]},
                 "result": (ExecutionBlocker(None), status),
@@ -5502,7 +5507,7 @@ class MiniMaxH3ChainManifestLoad:
         manifest_json = json.dumps(
             manifest, ensure_ascii=False, indent=2, sort_keys=True)
         status = "loaded and verified %d saved clips from %s" % (
-            len(manifest["segments"]), _run_dir(prepared_plan))
+            len(manifest["segments"]), os.path.basename(_run_dir(prepared_plan)))
         return (manifest, manifest_json, status)
 
 
@@ -6282,7 +6287,7 @@ class MiniMaxH3ChainExportPNG:
         _safe_unlink(partial_path)
         status = ("exported %d clips / %d PNG frames (%d..%d) -> %s" %
                   (len(segments), written, first_number, frame_number - 1,
-                   output_dir))
+                   os.path.basename(output_dir)))
         _LOG.info("H3 Chain %s", status)
         return {"ui": {"text": [status]},
                 "result": (output_dir, written, status)}
@@ -6456,7 +6461,7 @@ class MiniMaxH3ChainAssemble:
                     os.unlink(temporary)
 
         sidecar_status = (
-            "; generated audio -> %s" % generated_sidecar_path
+            "; generated audio -> %s" % os.path.basename(generated_sidecar_path)
             if generated_sidecar_path is not None else
             ("; %s" % generated_warning if generated_warning else ""))
         blend_status = (
@@ -6465,7 +6470,7 @@ class MiniMaxH3ChainAssemble:
             if blend_enabled else "; hard cuts")
         status = "assembled %d generated clips%s with %s%s -> %s%s" % (
             len(segments), " + existing-video prelude" if prelude else "",
-            backend, blend_status, final_path, sidecar_status)
+            backend, blend_status, os.path.basename(final_path), sidecar_status)
         _LOG.info("H3 Chain %s", status)
         _publish_final_review_preview(manifest, final_path, status)
         return {"ui": {"text": [status]}, "result": (final_path,)}
@@ -6514,7 +6519,7 @@ class MiniMaxH3ChainVideoOutput:
                 # MP4/WebM/MOV/MKV artifacts.
                 "images": [item],
                 "animated": (True,),
-                "text": ["final video -> %s" % path],
+                "text": ["final video -> %s" % os.path.basename(path)],
             },
             "result": (),
         }
@@ -6760,7 +6765,7 @@ class MiniMaxH3LTXRollingCheckpoint:
             os.replace(temporary, path)
         finally:
             _safe_unlink(temporary)
-        return latent, "saved %d-step LTX rolling context -> %s" % (steps, path)
+        return latent, "saved %d-step LTX rolling context -> %s" % (steps, os.path.basename(path))
 
 
 class MiniMaxH3LTXRollingCrop:
@@ -7081,7 +7086,7 @@ def _steer_cached_result(sequence: dict[str, Any], state: dict[str, Any],
         int(item["enhanced_frames"]) for item in updated["segments"])
     status = (
         "reused cached shot %d from disk; generation inputs and predecessor "
-        "context are unchanged -> %s" % (index, path))
+        "context are unchanged -> %s" % (index, os.path.basename(path)))
     _LOG.info("Steerable H3 %s", status)
     return updated, InputImpl.VideoFromFile(path), path, status
 
@@ -7373,7 +7378,7 @@ class MiniMaxH3SteerAcceptRaw:
         status = (
             "accepted raw H3 shot %d: saved %d frames (%.3fs) at %dfps; "
             "LTX and RIFE bypassed -> %s" %
-            (index, delivered_count, delivered_count / float(FPS), FPS, path))
+            (index, delivered_count, delivered_count / float(FPS), FPS, os.path.basename(path)))
         if InputImpl is None:
             raise RuntimeError(
                 "Steerable H3 VIDEO output requires comfy_api.latest.")
@@ -7476,7 +7481,7 @@ class MiniMaxH3SteerAcceptEnhanced:
             "accepted shot %d: removed %d repeated 48fps context frames; "
             "saved %d frames (%.3fs) -> %s" %
             (index, prefix, delivered_count,
-             delivered_count / float(STEER_ENHANCED_FPS), paths["segment"]))
+             delivered_count / float(STEER_ENHANCED_FPS), os.path.basename(paths["segment"])))
         if InputImpl is None:
             raise RuntimeError(
                 "Steerable H3 VIDEO output requires comfy_api.latest.")
@@ -8034,7 +8039,7 @@ class MiniMaxH3SteerAssemble:
                 _safe_unlink(path)
         status = "assembled %d steerable segments, %d frames (%.3fs) -> %s" % (
             len(records), total_frames,
-            total_frames / float(output_fps), final_path)
+            total_frames / float(output_fps), os.path.basename(final_path))
         return {
             "ui": {
                 "images": [_video_output_item(final_path)],

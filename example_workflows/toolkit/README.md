@@ -24,7 +24,7 @@ Install H3 Relay in the ComfyUI environment running the graph. No separate
 H3 Character Swap node folder is required. The qualified runtime is ComfyUI
 `79be670e2d9be63e238785af307369d2b9039ed1`, frontend 1.53.6, Python 3.12,
 PyTorch 2.11.0 + CUDA 12.8 and comfy-kitchen 0.2.35 on Linux/NVIDIA. ComfyUI
-0.37.0 is the minimum schema version. Relay 2.0.4 uses ComfyUI’s PyAV for media processing.
+0.37.0 is the minimum schema version. Relay 2.0.5 uses ComfyUI’s PyAV for media processing.
 
 Both workflows need the following files, relative to ComfyUI's model directory:
 

@@ -24,7 +24,7 @@ class ReleaseValidationTest(unittest.TestCase):
         schema = {node["class_type"]: {} for node in prompt.values()}
         schema.update(H3RelayInternalFastH3VSA={}, H3RelayAssemble={})
 
-        def request(endpoint, path, body=None):
+        def request(endpoint, path, body=None, *, token=None):
             if path == "/queue":
                 return {"queue_running": [], "queue_pending": []}
             if path == "/object_info":
@@ -33,8 +33,9 @@ class ReleaseValidationTest(unittest.TestCase):
                 return {}
             if path == "/h3_relay/staged":
                 submissions.append(body)
-                return {"run_id": "test-stage"}
+                return {"run_id": "test-stage", "access_token": "private-test"}
             if path == "/h3_relay/staged/test-stage":
+                self.assertEqual(token, "private-test")
                 return {"status": "success", "current_stage": 3,
                         "current_prompt_id": None, "error": None, "jobs": []}
             raise AssertionError("Unexpected request: " + path)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import secrets
 import time
 import uuid
 from typing import Any
@@ -370,6 +371,10 @@ async def _run_stages(run_id: str) -> None:
         run["current_prompt_id"] = None
     finally:
         run["updated_at"] = time.time()
+        # Polling needs only the public summary after a terminal state.
+        progress = _public_run(run)
+        progress["access_token"] = run["access_token"]
+        _RUNS[run_id] = progress
         _TASKS.pop(run_id, None)
 
 
@@ -398,6 +403,7 @@ async def _submit(request):
                                  "run name and memory mode."}, status=400)
     run_id = str(uuid.uuid4())
     run = {
+        "access_token": secrets.token_hex(32),
         "run_id": run_id,
         "status": "queued",
         "created_at": time.time(),
@@ -420,24 +426,32 @@ async def _submit(request):
     _RUNS[run_id] = run
     task = asyncio.create_task(_run_stages(run_id))
     _TASKS[run_id] = task
-    return _progress_response(run, status=202)
+    return web.json_response({**_public_run(run), "access_token": run["access_token"]},
+                             status=202, headers={"Cache-Control": "no-store"})
+
+
+def _authorized_run(request):
+    run = _RUNS.get(request.match_info["run_id"])
+    token = request.headers.get("X-H3-Run-Token", "")
+    if run and token.isascii() and secrets.compare_digest(token, run["access_token"]):
+        return run
+    return None
 
 
 async def _status(request):
-    run_id = str(request.match_info.get("run_id") or "")
-    run = _RUNS.get(run_id)
+    run = _authorized_run(request)
     if run is None:
         return web.json_response({"error": "Unknown staged run."}, status=404)
     return _progress_response(run)
 
 
 async def _cancel(request):
-    run_id = str(request.match_info.get("run_id") or "")
-    run = _RUNS.get(run_id)
+    run = _authorized_run(request)
     if run is None:
         return web.json_response({"error": "Unknown staged run."}, status=404)
-    run["cancel_requested"] = True
-    run["updated_at"] = time.time()
+    if run["status"] in {"queued", "running"}:
+        run["cancel_requested"] = True
+        run["updated_at"] = time.time()
     return _progress_response(run)
 
 

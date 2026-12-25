@@ -1,5 +1,10 @@
 # Development and internal validation material is not part of the runtime pack.
 benchmark/
+development_workflows/
+comfygit_environment/
+comfygit_fast_h3_environment/
+docs/community-triage-20261020.md
+docs/windowed-edit-validation-20261007.md
 tests/
 scripts/
 VALIDATION.md

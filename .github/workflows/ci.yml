@@ -44,6 +44,8 @@ jobs:
           node --check scripts/build_example_workflow.mjs
           node --check scripts/upgrade_interpolation_chunks.mjs
           node --check scripts/build_fast_h3_akatz_workflow.mjs
+      - name: Browser preview access
+        run: node tests/preview_browser.mjs
       - name: Registry security policy
         run: |
           if grep -R -n -E '(^|[^A-Za-z0-9_])(eval|exec)[[:space:]]*\(' \
@@ -52,14 +54,44 @@ jobs:
             exit 1
           fi
 
+  registry-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate the Registry ZIP
+        run: |
+          python -m pip install comfy-cli==1.24.0
+          comfy node pack
+          python tests/check_registry_package.py node.zip
+          python -m zipfile -e node.zip "$RUNNER_TEMP/relay-package"
+          cd "$RUNNER_TEMP/relay-package"
+          comfy node validate
+          python -m ruff check --select S102,S307,E702 .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-package
+          path: node.zip
+          if-no-files-found: error
+
   windows-media:
+    needs: registry-package
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: |
-          python -m pip install --only-binary=:all: -r requirements.txt numpy
-      - name: Prepare and export media with an empty PATH
-        run: python tests/windows_media_smoke.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: relay-package
+      - name: Prepare the validated ZIP for Windows
+        run: |
+          python -m zipfile -e node.zip packaged
+          python -m pip install --only-binary=:all: -r packaged/requirements.txt numpy
+          New-Item -ItemType Directory packaged/tests
+          Copy-Item tests/windows_media_smoke.py packaged/tests/
+      - name: Prepare and export packaged media with an empty PATH
+        run: python packaged/tests/windows_media_smoke.py

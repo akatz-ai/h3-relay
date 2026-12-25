@@ -270,14 +270,16 @@ async function refresh(state) {
     if (!mounts.has(state)) return;
     const revision = state.revision;
     const requestedRun = state.node.properties.h3_removal_preview_run;
-    // Only restore a run delivered to this client or explicitly saved with
-    // the workflow. The targeted preview event adopts a new reroll ID.
     if (!requestedRun) return;
     const query = new URLSearchParams({
         workflow_id: workflowId(), node_id: String(state.node.id), run_id: requestedRun,
     });
     try {
-        const response = await api.fetchApi(`/h3_relay/removal/previews?${query}`);
+        const token = localStorage.getItem("h3-relay.preview." + requestedRun);
+        if (!token) return;
+        const response = await api.fetchApi(`/h3_relay/removal/previews?${query}`, {
+            headers: {"X-H3-Run-Token": token},
+        });
         if (response.ok) {
             const run = await response.json();
             if (state.revision === revision && state.node.properties.h3_removal_preview_run === requestedRun) render(state, run);
@@ -286,7 +288,16 @@ async function refresh(state) {
 }
 
 api.addEventListener("h3_relay.removal.preview", e => {
-    for (const state of mounts) render(state, e.detail);
+    // Keep restore access out of serialized workflows and node state.
+    const {access_token, ...run} = e.detail;
+    if (access_token) {
+        try {
+            localStorage.setItem("h3-relay.preview." + run.run_id, access_token);
+        } catch {
+            console.warn("H3 preview storage unavailable. Live previews will still work.");
+        }
+    }
+    for (const state of mounts) render(state, run);
 });
 for (const event of ["reconnected", "execution_success"]) {
     api.addEventListener(event, () => { for (const state of mounts) void refresh(state); });

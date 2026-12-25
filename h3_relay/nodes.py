@@ -18,6 +18,7 @@ from comfy_api.latest import InputImpl, io
 from comfy_execution.graph_utils import GraphBuilder
 from comfy_extras.nodes_frame_interpolation import FrameInterpolate
 
+from .compat import prepare_h3_int8
 from .portable_video import transcode_video, read_generated_wav
 from .local_paths import child_path
 from . import cache as relay_cache
@@ -215,7 +216,7 @@ def _accepted_checkpoint_frame_count(segment: dict[str, Any]) -> int:
         raise ValueError("Accepted H3 shot has no durable latent checkpoint.")
     path = relay_cache.resolve_artifact(checkpoint_uri)
     if not os.path.isfile(path):
-        raise FileNotFoundError("Accepted H3 checkpoint is missing: %s" % path)
+        raise FileNotFoundError("Accepted H3 checkpoint is missing")
     from safetensors import safe_open
 
     with safe_open(path, framework="pt", device="cpu") as handle:
@@ -762,7 +763,7 @@ def _raw_preview_with_audio(sequence: dict[str, Any], output_crf: int = 18):
     source = context._absolute_output_path(str(segment["segment"]))
     audio = context._absolute_output_path(str(segment["generated_audio"]))
     if not os.path.isfile(source):
-        raise FileNotFoundError("H3 Relay raw checkpoint video is missing: %s" % source)
+        raise FileNotFoundError("H3 Relay raw checkpoint video is missing")
     if not os.path.isfile(audio):
         raise FileNotFoundError("H3 Relay generated audio is missing: %s" % audio)
 
@@ -812,7 +813,7 @@ def _raw_preview_with_audio(sequence: dict[str, Any], output_crf: int = 18):
     context._atomic_json(paths["sequence"], updated)
     status = (
         "raw H3 preview encoded at CRF %d without repeating inference -> %s"
-        % (output_crf, preview)
+        % (output_crf, os.path.basename(preview))
     )
     return updated, preview, status
 
@@ -1497,6 +1498,7 @@ class H3RelaySequenceStart:
             and scheduler == "beta57"
             and spectrum_enabled
         )
+        prepare_h3_int8()
         sequence, status = context.MiniMaxH3SteerSequenceStart().start(
             run_name,
             global_prompt,
@@ -1805,7 +1807,7 @@ class H3RelayAcceptedRawLatent:
         path = relay_cache.resolve_artifact(checkpoint_uri)
         if not os.path.isfile(path):
             raise FileNotFoundError(
-                "Accepted shot %d checkpoint is missing: %s" % (index, path)
+                "Accepted shot %d checkpoint is missing" % index
             )
         if bool(verify_sha256):
             if not expected_hash:
@@ -1854,7 +1856,7 @@ class H3RelayAcceptedRawLatent:
                 int(video.shape[2]),
                 checkpoint_frames,
                 int(audio.shape[3]),
-                checkpoint_uri,
+                os.path.basename(checkpoint_uri),
             )
         )
         return latent, checkpoint_uri, status
@@ -2020,7 +2022,7 @@ class H3RelayAcceptLTX:
                 int(context_overlap_frames),
                 int(vae_temporal_tile_frames),
                 int(vae_temporal_overlap_frames),
-                delivery_path,
+                os.path.basename(delivery_path),
             )
         )
         return updated, InputImpl.VideoFromFile(delivery_path), delivery_path, status
@@ -2205,7 +2207,7 @@ class H3RelayAcceptUltimate:
                 int(tile_width),
                 int(tile_height),
                 int(spatial_overlap),
-                delivery_path,
+                os.path.basename(delivery_path),
             )
         )
         return (
@@ -3094,7 +3096,7 @@ class H3RelayAcceptInterpolation:
             relay_cache.maybe_prune_run(keep_per_shot=2)
         status = (
             "interpolated shot %d to %dfps; removed %d context frames -> %s"
-            % (index, fps, prefix, delivery_path)
+            % (index, fps, prefix, os.path.basename(delivery_path))
         )
         return updated, InputImpl.VideoFromFile(delivery_path), delivery_path, status
 
@@ -3296,7 +3298,7 @@ def _chunked_interpolate(
     status = (
         "interpolated shot %d to %dfps in %d-frame chunks; removed %d "
         "context frames -> %s"
-        % (index, FPS * multiplier, chunk_frames, prefix, delivery_path)
+        % (index, FPS * multiplier, chunk_frames, prefix, os.path.basename(delivery_path))
     )
     return updated, delivery_path, status
 

@@ -4,6 +4,7 @@ Uses the same native sliding-history engine and append contract as Person Remove
 but keeps character reference conditioning separate from source-video conditioning.
 """
 from __future__ import annotations
+from .compat import prepare_h3_int8
 from .planning import WINDOWS, HISTORY, WINDOW_POLICY, validate_settings, plan_windows
 
 import json
@@ -140,6 +141,7 @@ class H3RelayWindowedEdit:
                  source_audio=None, source_count=0, window_controls="{}",
                  unique_id=None, extra_pnginfo=None, execution_prompt=None):
         from comfy_execution.graph_utils import GraphBuilder
+        prepare_h3_int8()
         window, history = validate_settings(window_frames, history_frames)
         if abs(fps-24.) > 0.001:
             raise ValueError("Windowed H3 editing requires source video at 24 fps.")

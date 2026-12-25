@@ -1,6 +1,7 @@
 """Real preview encoding, incremental publication, and workflow isolation."""
 from module_fixture import load
 import asyncio
+import hashlib
 import json
 import tempfile
 from pathlib import Path
@@ -36,6 +37,11 @@ class PreviewTests(unittest.TestCase):
                 m.publish_window(run, 0, frames, 0, 0)
                 self.assertEqual([e[2] for e in events], ["browser-a", "browser-a"])
                 first = m.latest_run("workflow-a", "70")
+                token = events[0][1]["access_token"]
+                self.assertNotIn(token, json.dumps(first))
+                self.assertNotIn("access_token", events[1][1])
+                self.assertNotIn("token_digest", events[0][1])
+                self.assertEqual(first["token_digest"], hashlib.sha256(token.encode()).hexdigest())
                 self.assertEqual(first["status"], "rendering")
                 self.assertEqual(len(first["segments"]), 1)
                 self.assertEqual(first["prompt_id"], "job-a")
@@ -93,12 +99,22 @@ class PreviewTests(unittest.TestCase):
             m.register_routes()
             handler = routes[0].handler
             query = {"workflow_id": "wf", "node_id": "1"}
-            request = SimpleNamespace(query=query)
+            request = SimpleNamespace(query=query, headers={})
             with self.assertRaises(web.HTTPBadRequest):
                 asyncio.run(handler(request))
             lookup.assert_not_called()
             query["run_id"] = run["run_id"]
+            with self.assertRaises(web.HTTPNotFound):
+                asyncio.run(handler(request))  # Pre-upgrade manifests lack a verifier.
+            run["token_digest"] = hashlib.sha256(b"owner").hexdigest()
+            for value in ("", "different"):
+                request.headers["X-H3-Run-Token"] = value
+                with self.assertRaises(web.HTTPNotFound):
+                    asyncio.run(handler(request))
+            lookup.reset_mock()
+            request.headers["X-H3-Run-Token"] = "owner"
             response = asyncio.run(handler(request))
+            self.assertNotIn("token_digest", response.text)
             lookup.assert_called_once_with("wf", "1", run["run_id"])
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertNotIn("server only", response.text)

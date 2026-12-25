@@ -3,6 +3,7 @@ import ast
 from fractions import Fraction
 import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,9 +13,9 @@ import av
 import numpy as np
 import torch
 
-from h3_relay import nodes
+from h3_relay import compat, nodes
 from h3_relay.portable_video import read_generated_wav, write_history
-from h3_relay.review_revision import REVIEW_IMPLEMENTATION
+from h3_relay.review_revision import REVIEW_SOURCE_SHA256
 from h3_relay.vendor.context_loop import chain_nodes as chain
 
 
@@ -98,6 +99,21 @@ class MediaExports(unittest.TestCase):
                 self.assertTrue(tags.keys().isdisjoint(image.info))
             self.assertEqual(chain._manifest_media_metadata({"run_name": "private"}), {})
 
+    def test_private_archive_preserves_plan_and_leaves_older_graphs_untouched(self):
+        plan = {"run_name": "test", "shots": []}
+        with patch.object(chain.relay_cache, "cache_root", return_value=str(self.root)), \
+                patch.object(chain.comfy_args, "disable_metadata", True):
+            files = chain._run_archive_paths(plan)
+            old = Path(files["workflow"])
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_text("previous")
+            archives = chain._write_run_archives(plan, {"x": {}}, {"workflow": {"nodes": []}})
+            self.assertEqual(set(archives), {"plan"})
+            self.assertEqual(chain._available_run_archives(plan), archives)
+            self.assertTrue(Path(files["plan"]).is_file())
+            self.assertFalse(Path(files["api_prompt"]).exists())
+            self.assertEqual(old.read_text(), "previous")
+
     def test_history_failure_does_not_clobber_or_leave_partial_file(self):
         path = self.root / "history.mkv"
         with self.assertRaises(ValueError):
@@ -110,10 +126,30 @@ class MediaExports(unittest.TestCase):
 
 
 class RegistryContracts(unittest.TestCase):
+    def test_kernel_compatibility_preserves_external_replacements(self):
+        upstream = SimpleNamespace(__name__="kitchen")
+        fixed = SimpleNamespace()
+        for name in compat._KERNELS:
+            fn = SimpleNamespace(__module__="kitchen", __name__=name)
+            setattr(upstream, name, SimpleNamespace(base_fn=fn))
+            setattr(fixed, name, object())
+        first, second = compat._KERNELS
+        original = getattr(upstream, second)
+        external = object()
+        with patch.object(upstream, first, external), self.assertLogs(level="WARNING"):
+            compat._install_if_original(upstream, fixed)
+            self.assertIs(getattr(upstream, first), external)
+            self.assertIs(getattr(upstream, second), original)
+        compat._install_if_original(upstream, fixed)
+        compat._install_if_original(upstream, fixed)
+        for name in compat._KERNELS:
+            self.assertIs(getattr(upstream, name), getattr(fixed, name))
+
+
     def test_review_cache_revision_matches_sources(self):
         source = b"".join((ROOT / name).read_bytes().replace(b"\r\n", b"\n")
                           for name in ("window_review.py", "toolkit.py"))
-        self.assertEqual(hashlib.sha256(source).hexdigest(), REVIEW_IMPLEMENTATION,
+        self.assertEqual(hashlib.sha256(source).hexdigest(), REVIEW_SOURCE_SHA256,
                          "Update review_revision.py when the review implementation changes")
 
     def test_no_subprocess_or_environment_lookups(self):

@@ -1,5 +1,6 @@
 """Source-aligned editing on H3's frame grid, with incremental window previews."""
 from __future__ import annotations
+from .compat import prepare_h3_int8
 from .planning import WINDOW_SIZES, validate_window_size, window_starts
 
 
@@ -227,6 +228,7 @@ class H3RelayPersonRemover:
                  fps, prompt, seed, steps, window_frames="22", window_controls="{}",
                  unique_id=None, extra_pnginfo=None, execution_prompt=None):
         from comfy_execution.graph_utils import GraphBuilder
+        prepare_h3_int8()
         window_frames = validate_window_size(window_frames)
         count, height, width, channels = masked_source.shape
         if abs(fps - 24) > 0.001:

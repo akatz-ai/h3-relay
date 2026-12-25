@@ -38,6 +38,7 @@ async function runStaged(node) {
         while (true) {
             const statusResponse = await api.fetchApi(
                 `/h3_relay/staged/${encodeURIComponent(runId)}`,
+                {headers: {"X-H3-Run-Token": submitted.access_token}},
             );
             const status = await statusResponse.json();
             if (!statusResponse.ok) throw new Error(status.error || "Staged status failed.");

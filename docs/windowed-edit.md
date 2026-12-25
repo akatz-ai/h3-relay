@@ -120,7 +120,7 @@ not a streaming implementation. Checkpoints are deliberately not auto-deleted.
 
 ## Local Labs workflow
 
-The separate [labs-character-swap-turbo8-relay workflow](../development_workflows/labs-character-swap-turbo8-relay.json) preserves the original
+The separate [labs-character-swap-turbo8-relay workflow](https://github.com/akatz-ai/h3-relay/blob/v2.0.5/development_workflows/labs-character-swap-turbo8-relay.json) preserves the original
 prompt, character-swap LoRA, Turbo8 and explicit model/memory controls.
 Its Labs H3 Prepare Video node handles the existing 0.5/1 MP presets and optional
 total-duration trim. This preparation pack belongs to `akatz-labs-infra`; it is
@@ -134,7 +134,7 @@ defaults.
 
 ## Native Sol comparison
 
-The separate [native Sol workflow](../development_workflows/labs-character-swap-turbo8-native-sol.json)
+The separate [native Sol workflow](https://github.com/akatz-ai/h3-relay/blob/v2.0.5/development_workflows/labs-character-swap-turbo8-native-sol.json)
 adds ComfyUI's built-in `BlockSparseAttention` (display name **Model Sparse
 Attention**) after the existing model/memory patches. It selects `sol-attn`,
 not SLA or FastH3 VSA; the original Ref2VA weights and both LoRAs are unchanged.
